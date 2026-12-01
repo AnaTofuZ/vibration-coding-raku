@@ -1,0 +1,104 @@
+unit module Vibration::Coding::Signal;
+
+sub number($value, $limit, :$signed = False) {
+    $value ~~ Numeric && ($signed ?? $value.abs <= $limit !! 0 <= $value <= $limit)
+}
+
+sub validate-batch($batch) is export {
+    return 'Expected a JSON object' unless $batch ~~ Hash;
+    return 'Unsupported format' unless ($batch<version> // '') eq 'v1';
+    return 'Invalid acceleration source' unless ($batch<source> // '') eq 'linear' | 'includingGravity';
+    my $samples = $batch<samples>;
+    return 'Expected 1 to 500 samples' unless $samples ~~ Array && 1 <= $samples.elems <= 500;
+    my $last;
+    for $samples.list -> $sample {
+        return 'Invalid sample' unless $sample ~~ Hash;
+        for <t x y z> -> $axis {
+            return "Invalid $axis" unless number($sample{$axis}, $axis eq 't' ?? 1e15 !! 1000, :signed);
+        }
+        return 'Timestamps must increase' if $last.defined && $sample<t> <= $last;
+        $last = $sample<t>;
+    }
+    ''
+}
+
+sub median(@values) {
+    my @sorted = @values.sort(* <=> *);
+    my $middle = @sorted.elems div 2;
+    @sorted.elems %% 2 ?? (@sorted[$middle - 1] + @sorted[$middle]) / 2 !! @sorted[$middle]
+}
+
+sub calibrate($batch) is export {
+    my $error = validate-batch($batch);
+    return { error => $error } if $error;
+    my @samples = $batch<samples>.list;
+    return { error => 'Calibration needs at least 30 quiet samples' } if @samples.elems < 30;
+    my %baseline;
+    for <x y z> -> $axis { %baseline{$axis} = median(@samples.map(*{$axis})) }
+    my @residuals = @samples.map(-> $s {
+        sqrt(($s<x> - %baseline<x>) ** 2 + ($s<y> - %baseline<y>) ** 2 + ($s<z> - %baseline<z>) ** 2)
+    }).sort(* <=> *);
+    my $p95 = @residuals[(0.95 * (@residuals.elems - 1)).Int];
+    my $on = (3 * $p95) max 1.5;
+    { version => 'v1', source => $batch<source>, baseline => %baseline.Hash, on => $on, off => $on / 2 }
+}
+
+sub detect($batch, $calibration, $state, $final) is export {
+    my $error = validate-batch($batch);
+    return { error => $error } if $error;
+    return { error => 'Invalid calibration' } unless $calibration ~~ Hash
+        && ($calibration<version> // '') eq 'v1'
+        && ($calibration<source> // '') eq $batch<source>
+        && $calibration<baseline> ~~ Hash
+        && number($calibration<on>, 1000) && $calibration<on> > 0
+        && number($calibration<off>, 1000) && 0 < $calibration<off> < $calibration<on>
+        && <x y z>.map(-> $axis { number($calibration<baseline>{$axis}, 1000, :signed) }).all;
+    my $previous = $state // { version => 'v1' };
+    return { error => 'Invalid detector state' } unless $previous ~~ Hash
+        && ($previous<version> // '') eq 'v1'
+        && ($previous<last_t>:!exists || number($previous<last_t>, 1e15))
+        && ($previous<start_t>:!exists || (number($previous<start_t>, 1e15)
+            && number($previous<peak>, 1000) && $previous<last_t>:exists
+            && $previous<start_t> <= $previous<last_t>))
+        && ($previous<start_t>:exists || $previous<peak>:!exists)
+        && ($previous<below_since>:!exists || ($previous<start_t>:exists
+            && number($previous<below_since>, 1e15)
+            && $previous<start_t> <= $previous<below_since> <= $previous<last_t>));
+    return { error => 'Batch overlaps detector state' } if $previous<last_t>:exists
+        && $batch<samples>[0]<t> <= $previous<last_t>;
+
+    my %next = $previous.Hash;
+    my @events;
+    for $batch<samples>.list -> $sample {
+        my $base = $calibration<baseline>;
+        my $magnitude = sqrt(($sample<x> - $base<x>) ** 2
+            + ($sample<y> - $base<y>) ** 2 + ($sample<z> - $base<z>) ** 2);
+        if %next<start_t>:!exists {
+            if $magnitude >= $calibration<on> {
+                %next<start_t> = $sample<t>;
+                %next<peak> = $magnitude;
+            }
+        } else {
+            %next<peak> = $magnitude if $magnitude > %next<peak>;
+            if $magnitude < $calibration<off> {
+                %next<below_since> //= $sample<t>;
+                if $sample<t> - %next<below_since> >= 50 {
+                    @events.push({ start_t => %next<start_t>, end_t => %next<below_since>, peak => %next<peak> });
+                    %next<start_t>:delete;
+                    %next<peak>:delete;
+                    %next<below_since>:delete;
+                }
+            } else {
+                %next<below_since>:delete;
+            }
+        }
+        %next<last_t> = $sample<t>;
+    }
+    if $final && %next<start_t>:exists {
+        @events.push({ start_t => %next<start_t>, end_t => %next<last_t>, peak => %next<peak> });
+        %next<start_t>:delete;
+        %next<peak>:delete;
+        %next<below_since>:delete;
+    }
+    { events => @events.Array, state => %next.Hash }
+}

@@ -1,0 +1,223 @@
+export type Sample = { t: number; x: number; y: number; z: number }
+export type Recording = { version: 'v1'; source: 'linear' | 'includingGravity'; samples: Sample[] }
+export type Calibration = { version: 'v1'; source: Recording['source']; baseline: { x: number; y: number; z: number }; on: number; off: number }
+export type VibrationEvent = { start_t: number; end_t: number; peak: number }
+type DetectorState = { version: 'v1'; last_t?: number; start_t?: number; peak?: number; below_since?: number }
+
+const MAX_SAMPLES = 6000
+
+export async function postJson(path: string, body: unknown) {
+  const response = await fetch(path, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  })
+  const result = await response.json()
+  if (!response.ok) throw new Error(result.error ?? `HTTP ${response.status}`)
+  return result
+}
+
+export function downloadText(text: string, filename: string, type: string) {
+  const url = URL.createObjectURL(new Blob([text], { type }))
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+function finiteAxis(value: number | null | undefined): value is number {
+  return typeof value === 'number' && Number.isFinite(value)
+}
+
+function validRecording(value: unknown): value is Recording {
+  if (!value || typeof value !== 'object') return false
+  const file = value as Partial<Recording>
+  if (file.version !== 'v1' || !['linear', 'includingGravity'].includes(file.source ?? '') ||
+      !Array.isArray(file.samples) || file.samples.length > MAX_SAMPLES) return false
+  let last = -Infinity
+  for (const sample of file.samples) {
+    if (!sample || ![sample.t, sample.x, sample.y, sample.z].every(v => typeof v === 'number' && Number.isFinite(v)) || sample.t <= last) return false
+    last = sample.t
+  }
+  return true
+}
+
+export class SensorSession {
+  private context: CanvasRenderingContext2D
+  private visible: Sample[] = []
+  private recording: Recording | null = null
+  private calibration: Calibration | null = null
+  private running = false
+  private playback = false
+  private frame = 0
+  private pending: ((event: DeviceMotionEvent) => void) | null = null
+
+  constructor(private canvas: HTMLCanvasElement, private report: { status: (value: string) => void; count: (value: string) => void }) {
+    const context = canvas.getContext('2d')
+    if (!context) throw new Error('Canvas is unavailable')
+    this.context = context
+    this.frame = requestAnimationFrame(this.draw)
+  }
+
+  private addSample(sample: Sample) {
+    this.visible.push(sample)
+    if (this.visible.length > 300) this.visible.shift()
+    if (this.recording) {
+      this.recording.samples.push(sample)
+      if (this.recording.samples.length > MAX_SAMPLES) this.recording.samples.shift()
+      this.report.count(`${this.recording.samples.length} samples (latest ${MAX_SAMPLES} retained)`)
+    }
+  }
+
+  private onMotion = (event: DeviceMotionEvent) => {
+    if (!this.recording) return
+    const axes = this.recording.source === 'linear' ? event.acceleration : event.accelerationIncludingGravity
+    if (!axes || !finiteAxis(axes.x) || !finiteAxis(axes.y) || !finiteAxis(axes.z)) return
+    const t = Date.now()
+    if (this.recording.samples.length && t <= this.recording.samples[this.recording.samples.length - 1].t) return
+    this.addSample({ t, x: axes.x, y: axes.y, z: axes.z })
+  }
+
+  stop() {
+    window.removeEventListener('devicemotion', this.onMotion)
+    if (this.pending) window.removeEventListener('devicemotion', this.pending)
+    this.pending = null
+    this.running = false
+    this.playback = false
+    this.report.status('Stopped')
+  }
+
+  async start() {
+    this.stop()
+    if (!window.isSecureContext) throw new Error('HTTPS or localhost is required')
+    if (!('DeviceMotionEvent' in window)) throw new Error('DeviceMotion unavailable; load a recording')
+    const motionEvent = DeviceMotionEvent as typeof DeviceMotionEvent & { requestPermission?: () => Promise<string> }
+    if (motionEvent.requestPermission && await motionEvent.requestPermission() !== 'granted') throw new Error('Sensor permission denied')
+    this.recording = null
+    this.visible.length = 0
+    this.report.count('0 samples')
+    const chooseSource = (event: DeviceMotionEvent) => {
+      const linear = event.acceleration
+      const gravity = event.accelerationIncludingGravity
+      const source = linear && finiteAxis(linear.x) && finiteAxis(linear.y) && finiteAxis(linear.z)
+        ? 'linear' : gravity && finiteAxis(gravity.x) && finiteAxis(gravity.y) && finiteAxis(gravity.z)
+          ? 'includingGravity' : null
+      if (!source) return
+      window.removeEventListener('devicemotion', chooseSource)
+      this.pending = null
+      this.recording = { version: 'v1', source, samples: [] }
+      this.report.status(`Recording ${source} acceleration (m/s²)`)
+      window.addEventListener('devicemotion', this.onMotion)
+    }
+    window.addEventListener('devicemotion', chooseSource)
+    this.pending = chooseSource
+    this.running = true
+    this.report.status('Waiting for sensor samples…')
+    window.setTimeout(() => {
+      if (this.running && !this.recording && this.pending === chooseSource) {
+        this.stop()
+        this.report.status('No usable sensor samples')
+      }
+    }, 3000)
+  }
+
+  async load(file: File) {
+    if (file.size > 1024 * 1024) throw new Error('File exceeds 1 MB')
+    const parsed: unknown = JSON.parse(await file.text())
+    if (!validRecording(parsed)) throw new Error('Invalid recording format')
+    this.stop()
+    this.recording = parsed
+    this.visible.length = 0
+    this.report.count(`${this.recording.samples.length} samples loaded`)
+    this.report.status('Recording loaded; press Replay')
+  }
+
+  replay() {
+    if (!this.recording?.samples.length) throw new Error('Load a recording first')
+    this.stop()
+    this.visible.length = 0
+    this.playback = true
+    const samples = [...this.recording.samples]
+    const origin = performance.now()
+    const first = samples[0].t
+    let index = 0
+    this.report.status('Replaying recording')
+    const tick = () => {
+      if (!this.playback) return
+      const elapsed = performance.now() - origin
+      while (index < samples.length && samples[index].t - first <= elapsed) {
+        this.visible.push(samples[index++])
+        if (this.visible.length > 300) this.visible.shift()
+      }
+      if (index < samples.length) requestAnimationFrame(tick)
+      else { this.playback = false; this.report.status('Replay finished') }
+    }
+    requestAnimationFrame(tick)
+  }
+
+  json() {
+    if (!this.recording?.samples.length) throw new Error('No recording available')
+    return JSON.stringify(this.recording)
+  }
+
+  async sendBatch() {
+    if (!this.recording?.samples.length) throw new Error('No samples to send')
+    return postJson('/api/batches', {
+      version: 'v1', source: this.recording.source, samples: this.recording.samples.slice(-500),
+    }) as Promise<{ accepted: number }>
+  }
+
+  async calibrate() {
+    if (this.running) throw new Error('Stop the quiet recording before calibration')
+    if (!this.recording || this.recording.samples.length < 30) throw new Error('Record at least 30 quiet samples first')
+    this.calibration = await postJson('/api/calibrations', {
+      version: 'v1', source: this.recording.source, samples: this.recording.samples.slice(-500),
+    }) as Calibration
+    return this.calibration
+  }
+
+  async detect(): Promise<VibrationEvent[]> {
+    if (this.running) throw new Error('Stop recording before detection')
+    if (!this.recording?.samples.length) throw new Error('Record or load vibration data first')
+    if (!this.calibration || this.calibration.source !== this.recording.source) throw new Error('Calibrate a quiet recording with the same acceleration source first')
+    let state: DetectorState = { version: 'v1' }
+    const events: VibrationEvent[] = []
+    for (let offset = 0; offset < this.recording.samples.length; offset += 500) {
+      const samples = this.recording.samples.slice(offset, offset + 500)
+      const result = await postJson('/api/detect', {
+        batch: { version: 'v1', source: this.recording.source, samples }, calibration: this.calibration, state,
+        final: offset + samples.length === this.recording.samples.length,
+      }) as { events: VibrationEvent[]; state: DetectorState }
+      events.push(...result.events)
+      state = result.state
+    }
+    return events
+  }
+
+  private draw = () => {
+    const { width, height } = this.canvas
+    this.context.clearRect(0, 0, width, height)
+    this.context.strokeStyle = '#50747a'
+    this.context.beginPath()
+    this.context.moveTo(0, height / 2)
+    this.context.lineTo(width, height / 2)
+    this.context.stroke()
+    const colors = ['#7fe0cb', '#f0b65d', '#d38fea']
+    for (let axis = 0; axis < 3; axis++) {
+      this.context.strokeStyle = colors[axis]
+      this.context.beginPath()
+      this.visible.forEach((sample, i) => {
+        const value = [sample.x, sample.y, sample.z][axis]
+        const x = i * width / 299
+        const y = height / 2 - Math.max(-20, Math.min(20, value)) * height / 50
+        if (i === 0) this.context.moveTo(x, y); else this.context.lineTo(x, y)
+      })
+      this.context.stroke()
+    }
+    this.frame = requestAnimationFrame(this.draw)
+  }
+
+  destroy() {
+    this.stop()
+    cancelAnimationFrame(this.frame)
+  }
+}

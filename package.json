@@ -1,0 +1,20 @@
+{
+  "name": "vibration-coding-raku",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vite build",
+    "check": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@6over3/zeroperl-ts": "1.0.10",
+    "@tokuhirom/mutsu": "1.0.0",
+    "@barefootjs/client": "0.41.4"
+  },
+  "devDependencies": {
+    "@barefootjs/jsx": "0.41.4",
+    "@barefootjs/vite": "0.41.4",
+    "typescript": "5.9.3",
+    "vite": "6.4.1"
+  }
+}
