@@ -1,8 +1,9 @@
 'use client'
 
 import { createSignal, onMount, onCleanup } from '@barefootjs/client'
-import { SensorSession, postJson, downloadText, type VibrationEvent } from '../frontend/sensor'
+import { SensorSession, downloadText, type VibrationEvent } from '../frontend/sensor'
 import { createPerlWorker, createRakuWorker } from '../frontend/runner'
+import { callCore } from '../frontend/core'
 
 type Mode = 'brainfuck' | 'token' | 'morse' | 'haptic'
 type Target = 'perl5' | 'raku'
@@ -27,9 +28,9 @@ export function SensorPanel(props: { initialLanguage?: 'en' | 'ja' }) {
   const japanese = props.initialLanguage === 'ja'
   const t = (english: string, japaneseText: string) => japanese ? japaneseText : english
   const [copy] = createSignal(props.initialLanguage === 'ja' ? {
-    intro: 'スマートフォンを動かして Perl 5 のコードを作ります。', chooseMode: '1. モードを選ぶ', inputMode: '入力モード', holdMode: 'バイブレーション耐久入力モード', patternGuide: '振動パターンの説明', inputVibrations: '2. 振動を入力する', sensorGuide: 'センサーの使い方', sensorHelp: 'まず端末を動かさずに記録し、停止して校正します。次に振動を記録して停止します。PCでは保存したJSONの読み込みや試用ボタンを使えます。', startSensor: 'センサーを開始', stop: '停止', calibrate: '静止時の記録で校正', load: '記録を読み込む', replay: '再生', waveform: '加速度の波形', demo: '試用の振動', weak: '弱い・短い振動を追加', strong: '強い・長い振動を追加', letterGap: '文字の区切り', spaceGap: '空白の区切り', clearPulses: '振動を消去', holdHeading: '2. バイブレーション耐久入力モード', holdHelp: 'ボタンを押している間は候補の文字が変わり、離すと表示中の文字を追加できます。対応する端末では押している間に振動します。', speed: '文字の切り替え間隔', hold: '押して文字を選ぶ', clearCharacters: '文字を消去', generateHeading: '3. Perlコードを作る', threshold: '強い振動のしきい値', generate: 'Perlコードを生成', copyPerl: 'Perlコードをコピー', downloadPerl: 'Perlコードをダウンロード', runPerl: 'この端末で実行', stopPerl: '実行を停止', runOutput: '実行結果', noOutput: '出力はありません', pattern: '検出したパターン', source: 'Perl 5 のコード', noSource: '完成したPerlコードはまだありません', tools: '記録と検出のツール', toolsHelp: '記録はAPIのボタンを押すまでブラウザー内にあります。APIのボタンを押すと、処理のためにサンプルをサーバーへ送ります。', copyJson: 'JSONをコピー', downloadJson: 'JSONをダウンロード', send: 'Perlへまとめて送信', detect: '振動を検出', events: '検出した振動イベント', jaLink: '日本語', enLink: 'English',
+    intro: 'スマートフォンを動かして Perl 5 または Raku のコードを作ります。', chooseMode: '1. モードを選ぶ', inputMode: '入力モード', holdMode: 'バイブレーション耐久入力モード', patternGuide: '振動パターンの説明', inputVibrations: '2. 振動を入力する', sensorGuide: 'センサーの使い方', sensorHelp: 'まず端末を動かさずに記録し、停止して校正します。次に振動を記録して停止します。PCでは保存したJSONの読み込みや試用ボタンを使えます。', startSensor: 'センサーを開始', stop: '停止', calibrate: '静止時の記録で校正', load: '記録を読み込む', replay: '再生', waveform: '加速度の波形', demo: '試用の振動', weak: '弱い・短い振動を追加', strong: '強い・長い振動を追加', letterGap: '文字の区切り', spaceGap: '空白の区切り', clearPulses: '振動を消去', holdHeading: '2. バイブレーション耐久入力モード', holdHelp: 'ボタンを押している間は候補の文字が変わり、離すと表示中の文字を追加できます。対応する端末では押している間に振動します。', speed: '文字の切り替え間隔', hold: '押して文字を選ぶ', clearCharacters: '文字を消去', generateHeading: '3. Perlコードを作る', threshold: '強い振動のしきい値', generate: 'Perlコードを生成', copyPerl: 'Perlコードをコピー', downloadPerl: 'Perlコードをダウンロード', runPerl: 'この端末で実行', stopPerl: '実行を停止', runOutput: '実行結果', noOutput: '出力はありません', pattern: '検出したパターン', source: 'Perl 5 のコード', noSource: '完成したPerlコードはまだありません', tools: '記録と検出のツール', toolsHelp: '記録と解析はこの端末内で行います。センサーデータはサーバーへ送信しません。', copyJson: 'JSONをコピー', downloadJson: 'JSONをダウンロード', send: 'Perlへまとめて送信', detect: '振動を検出', events: '検出した振動イベント', jaLink: '日本語', enLink: 'English',
   } : {
-    intro: 'Move your phone. Generate Perl 5 source.', chooseMode: '1. Choose a mode', inputMode: 'Input mode', holdMode: 'Hold to choose a character', patternGuide: 'Vibration pattern guide', inputVibrations: '2. Input vibrations', sensorGuide: 'Sensor guide', sensorHelp: 'Record while still, stop and calibrate, then record the vibration pattern and stop. On a PC, load a saved JSON recording or use the demo pulse buttons.', startSensor: 'Start sensor', stop: 'Stop', calibrate: 'Calibrate quiet recording', load: 'Load recording', replay: 'Replay', waveform: 'Acceleration waveform', demo: 'Demo pulses', weak: 'Add weak / short', strong: 'Add strong / long', letterGap: 'Letter gap', spaceGap: 'Space gap', clearPulses: 'Clear pulses', holdHeading: '2. Hold to choose a character', holdHelp: 'Hold the button while characters cycle. Release to add the visible character. The phone vibrates while held when supported.', speed: 'Character speed', hold: 'Hold to choose', clearCharacters: 'Clear characters', generateHeading: '3. Generate Perl', threshold: 'Strong pulse starts at', generate: 'Generate Perl source', copyPerl: 'Copy Perl', downloadPerl: 'Download Perl', runPerl: 'Run on this device', stopPerl: 'Stop run', runOutput: 'Program output', noOutput: 'No output', pattern: 'Detected pattern', source: 'Perl 5 source', noSource: '(No complete Perl source yet)', tools: 'Recording and detection tools', toolsHelp: 'Recordings stay in this browser until you press an API button. API buttons send samples to the server for processing.', copyJson: 'Copy JSON', downloadJson: 'Download JSON', send: 'Send batch to Perl', detect: 'Detect vibrations', events: 'Detected vibration events', jaLink: '日本語', enLink: 'English',
+    intro: 'Move your phone. Generate Perl 5 or Raku source.', chooseMode: '1. Choose a mode', inputMode: 'Input mode', holdMode: 'Hold to choose a character', patternGuide: 'Vibration pattern guide', inputVibrations: '2. Input vibrations', sensorGuide: 'Sensor guide', sensorHelp: 'Record while still, stop and calibrate, then record the vibration pattern and stop. On a PC, load a saved JSON recording or use the demo pulse buttons.', startSensor: 'Start sensor', stop: 'Stop', calibrate: 'Calibrate quiet recording', load: 'Load recording', replay: 'Replay', waveform: 'Acceleration waveform', demo: 'Demo pulses', weak: 'Add weak / short', strong: 'Add strong / long', letterGap: 'Letter gap', spaceGap: 'Space gap', clearPulses: 'Clear pulses', holdHeading: '2. Hold to choose a character', holdHelp: 'Hold the button while characters cycle. Release to add the visible character. The phone vibrates while held when supported.', speed: 'Character speed', hold: 'Hold to choose', clearCharacters: 'Clear characters', generateHeading: '3. Generate Perl', threshold: 'Strong pulse starts at', generate: 'Generate Perl source', copyPerl: 'Copy Perl', downloadPerl: 'Download Perl', runPerl: 'Run on this device', stopPerl: 'Stop run', runOutput: 'Program output', noOutput: 'No output', pattern: 'Detected pattern', source: 'Perl 5 source', noSource: '(No complete Perl source yet)', tools: 'Recording and detection tools', toolsHelp: 'Recording and processing stay on this device. Sensor samples are not sent to a server.', copyJson: 'Copy JSON', downloadJson: 'Download JSON', send: 'Send batch to Perl', detect: 'Detect vibrations', events: 'Detected vibration events', jaLink: '日本語', enLink: 'English',
   })
   const [guide, setGuide] = createSignal(false)
   const [mode, setMode] = createSignal<Mode>('brainfuck')
@@ -168,7 +169,7 @@ export function SensorPanel(props: { initialLanguage?: 'en' | 'ja' }) {
   async function refreshHapticSource() {
     const request = ++hapticRequest
     try {
-      const result = await postJson('/api/haptic/generate', { indices: selectedCharacters, target: target() }) as Generated
+      const result = await callCore('haptic-generate', { indices: selectedCharacters, target: target() }) as Generated
       if (request === hapticRequest && mode() === 'haptic') showGenerated(result)
     } catch (error) {
       if (request === hapticRequest) setHapticStatus(t(`Generation failed: ${String(error)}`, `生成に失敗しました: ${String(error)}`))
@@ -198,7 +199,8 @@ export function SensorPanel(props: { initialLanguage?: 'en' | 'ja' }) {
       status: value => setSensorStatus(japanese ? value.replace('Stopped', '停止しました').replace('Waiting for sensor samples…', 'センサーのデータを待っています…').replace('No usable sensor samples', '利用できるセンサーデータがありません').replace('Recording loaded; press Replay', '記録を読み込みました。「再生」を押してください').replace('Replaying recording', '記録を再生中').replace('Replay finished', '再生が終わりました').replace(/^Recording (.*) acceleration \(m\/s²\)$/, '$1 の加速度を記録中 (m/s²)') : value),
       count: value => setCount(japanese ? value.replace('samples', 'サンプル') : value),
     })
-    void fetch('/api/haptic/candidates').then(response => response.json()).then(result => {
+    void callCore('candidates').then(value => {
+      const result = value as { candidates: string[] }
       if (!Array.isArray(result.candidates)) throw new Error('Invalid character list')
       hapticCandidates = result.candidates
       showCandidate()
@@ -282,7 +284,7 @@ export function SensorPanel(props: { initialLanguage?: 'en' | 'ja' }) {
     try {
       if (mode() === 'haptic') {
         if (!selectedCharacters.length) throw new Error(t('Hold and release to choose a character first', 'ボタンを押して離し、文字を選んでください'))
-        const result = await postJson('/api/haptic/generate', { indices: selectedCharacters, target: target() }) as Generated
+        const result = await callCore('haptic-generate', { indices: selectedCharacters, target: target() }) as Generated
         showGenerated(result)
         setApiStatus(t(`Processed ${result.event_count} selected character(s)`, `${result.event_count}文字を処理しました`))
         return
@@ -292,7 +294,7 @@ export function SensorPanel(props: { initialLanguage?: 'en' | 'ja' }) {
       setApiStatus(t('Processing vibrations…', '振動を処理中…'))
       const events = manualEvents.length ? manualEvents : await detectRecording()
       if (!events.length) throw new Error(t('No vibration events detected', '振動を検出できませんでした'))
-      const result = await postJson('/api/generate', { mode: mode(), target: target(), events, strong_at: threshold }) as Generated
+      const result = await callCore('generate', { mode: mode(), target: target(), events, strong_at: threshold }) as Generated
       showGenerated(result)
       setApiStatus(t(`Processed ${result.event_count} pulse(s) in ${modeNames[mode()]} mode`, `${jaModeNames[mode()]}で ${result.event_count}件の振動を処理しました`))
     } catch (error) { setApiStatus(t(`Generation failed: ${String(error)}`, `生成に失敗しました: ${String(error)}`)) }
@@ -317,8 +319,8 @@ export function SensorPanel(props: { initialLanguage?: 'en' | 'ja' }) {
   async function sendBatch() {
     try {
       const result = await session?.sendBatch()
-      if (result) setApiStatus(t(`Raku accepted ${result.accepted} samples`, `Rakuが${result.accepted}サンプルを受信しました`))
-    } catch (error) { setApiStatus(t(`API failed: ${String(error)}`, `APIへの送信に失敗しました: ${String(error)}`)) }
+      if (result) setApiStatus(t(`Raku validated ${result.accepted} samples`, `Rakuで${result.accepted}サンプルを検証しました`))
+    } catch (error) { setApiStatus(t(`Validation failed: ${String(error)}`, `検証に失敗しました: ${String(error)}`)) }
   }
 
   return (
@@ -444,7 +446,7 @@ export function SensorPanel(props: { initialLanguage?: 'en' | 'ja' }) {
         <div className="controls">
           <button type="button" onClick={copyRecording}>{copy().copyJson}</button>
           <button type="button" onClick={downloadRecording}>{copy().downloadJson}</button>
-          <button type="button" onClick={sendBatch}>{t('Send batch to Raku', 'Rakuへまとめて送信')}</button>
+          <button type="button" onClick={sendBatch}>{t('Validate batch in Raku', 'Rakuでバッチを検証')}</button>
           <button type="button" onClick={detect}>{copy().detect}</button>
         </div>
         <pre aria-label={copy().events}>{eventText()}</pre>

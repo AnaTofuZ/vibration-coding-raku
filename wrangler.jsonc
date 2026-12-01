@@ -1,0 +1,17 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "vibration-coding-raku",
+  "main": "cloudflare/worker.ts",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./dist",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/assets/*.wasm"]
+  },
+  "r2_buckets": [
+    { "binding": "WASM", "bucket_name": "vibration-coding-raku-wasm" }
+  ],
+  "routes": [
+    { "pattern": "raku.vibration-coding.anatofuz.net", "custom_domain": true }
+  ]
+}

@@ -10,5 +10,5 @@
     "noEmit": true,
     "lib": ["ES2022", "DOM", "WebWorker"]
   },
-  "include": ["components/**/*.tsx", "frontend/**/*.ts", "vite.config.ts"]
+  "include": ["components/**/*.tsx", "frontend/**/*.ts", "cloudflare/**/*.ts", "vite.config.ts"]
 }

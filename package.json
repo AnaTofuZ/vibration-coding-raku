@@ -4,17 +4,20 @@
   "type": "module",
   "scripts": {
     "build": "vite build",
-    "check": "tsc --noEmit"
+    "check": "tsc --noEmit",
+    "test:wasm": "node t/wasm-core.mjs"
   },
   "dependencies": {
     "@6over3/zeroperl-ts": "1.0.10",
-    "@tokuhirom/mutsu": "1.0.0",
-    "@barefootjs/client": "0.41.4"
+    "@barefootjs/client": "0.41.4",
+    "@tokuhirom/mutsu": "1.0.0"
   },
   "devDependencies": {
     "@barefootjs/jsx": "0.41.4",
     "@barefootjs/vite": "0.41.4",
     "typescript": "5.9.3",
-    "vite": "6.4.1"
-  }
+    "vite": "6.4.6",
+    "wrangler": "4.170.0"
+  },
+  "overrides": { "ws": "^8.23.0" }
 }

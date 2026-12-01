@@ -2,39 +2,49 @@
 
 **Stop vibe coding. Start vibration coding.**
 
-A separate Raku/mutsu implementation of the Vibration Coding prototype. Move a phone to record acceleration, replay recordings on a PC, turn detected pulses into Perl 5 or Raku source, and run completed source in a browser worker. The app currently offers `Brainf**k`, Token, Morse, and hold-to-select input. Waveform-to-code generation is still a research task.
+A browser application that turns phone motion into Perl 5 or Raku source. It offers Brainf**k, Token, Morse, and hold-to-select modes, with animated gesture guides. Completed source can run locally in a browser worker. Waveform-to-code generation remains a research task.
 
-Each mode shows an animated example of the phone gesture and the resulting input. The examples stop moving when the browser requests reduced motion.
+All signal processing and code generation run in Raku through [mutsu](https://github.com/tokuhirom/mutsu) WebAssembly on the user's device. No application server receives sensor recordings or generated source.
 
 ## Run locally
 
-Requirements: Node.js/npm, Docker, and `mutsu` 1.0.0 for the core tests. The Docker image includes mutsu and Cro; a host mutsu install is not needed to run the app.
+Requirements: Node.js and npm. Native `mutsu` is needed only for `t/core.t`.
 
 ```sh
 cd vibration-coding-raku
 npm ci
 npm run check
+npm run test:wasm
 npm run build
-docker build -t vibration-coding-raku:local .
-docker run --rm -p 3000:3000 vibration-coding-raku:local
+WASM_FILE=$(find dist/assets -name 'mutsu_bg-*.wasm' -print -quit)
+npx wrangler r2 object put "vibration-coding-raku-wasm/assets/$(basename "$WASM_FILE")" --file "$WASM_FILE" --content-type application/wasm --local
+npx wrangler dev
 ```
 
-Open <http://localhost:3000/> for English or <http://localhost:3000/ja> for Japanese. On a PC, use **Demo pulses** or load one of the JSON files in `t/fixtures/`, then press **Replay**. The API health check is <http://localhost:3000/api/health>.
+Open <http://localhost:8787/> for English or <http://localhost:8787/ja> for Japanese. Wrangler uses local R2 storage by default; the upload above does not contact Cloudflare. On a PC, use **Demo pulses** or load a JSON recording from `t/fixtures/` and press **Replay**.
 
-For a phone, publish port 3000 through an HTTPS reverse proxy or a temporary HTTPS tunnel under your control, then open its URL in the phone's browser. `http://<LAN-IP>:3000` can display the page, but DeviceMotion requires a secure context on current browsers. Tap **Start sensor** to grant motion access where prompted. Record at least 30 quiet samples and calibrate before recording motion. Sensor permission, sampling, and vibration feedback vary by browser and device. No external deployment is included in this repository.
+For a phone, the site must be served over HTTPS for DeviceMotion. After release, open the public URL on the phone, tap **Start sensor**, record at least 30 quiet samples, stop and calibrate, then record motion. The live sensor path has not yet been checked in this Raku version. Browser permission, sample rate, and vibration feedback differ by device.
 
 ## Recording format
 
-Recordings are JSON objects with `version: "v1"`, `source: "linear"` or `"includingGravity"`, and a `samples` array of `{t,x,y,z}`. `t` is Unix time in milliseconds from `Date.now()`; axes are acceleration in m/s² from DeviceMotion. `linear` excludes gravity; `includingGravity` includes it. The browser retains the latest 6,000 samples and displays the latest 300 on Canvas. Export with **Copy JSON** or **Download JSON**, and import with **Load recording**. The server receives batches of at most 500 samples.
+Recordings are JSON objects with `version: "v1"`, `source: "linear"` or `"includingGravity"`, and a `samples` array of `{t,x,y,z}`. `t` is Unix time in milliseconds from `Date.now()`; acceleration is in m/s². `linear` excludes gravity. The browser retains the latest 6,000 samples and draws the latest 300 on Canvas. Use **Copy JSON**, **Download JSON**, and **Load recording** to move recordings between devices. Raku validates batches of up to 500 samples in the browser worker.
 
-The real excerpts in `t/fixtures/` came from a Pixel 9a running Chrome; the exact phone motion during capture is unknown. `synthetic-motion.json` was constructed for tests. These fixtures do not validate the new Raku app on a live sensor.
+The real excerpts in `t/fixtures/` were captured on a Pixel 9a with Chrome; the exact phone motion is unknown. `synthetic-motion.json` is synthetic and only supports repeatable tests.
 
 ## Tests
 
 ```sh
 mutsu -Ilib t/core.t
+npm run test:wasm
 npm run check
 npm run build
+npx wrangler deploy --dry-run
 ```
 
-The current macOS mutsu 1.0.0 build aborts while loading Cro; run the HTTP app in the Docker image. See [architecture](docs/architecture.md) and [compatibility](docs/compatibility.md).
+## Release plan
+
+The intended hostname is `raku.vibration-coding.anatofuz.net`. The site uses Cloudflare Workers static assets and a small Worker that streams the approximately 41 MB mutsu Wasm file from R2 Standard storage. The Wasm exceeds Cloudflare's 25 MiB per-file static asset limit, so `.assetsignore` excludes it from the static upload. The Worker runs only for Wasm requests; Raku code runs in the browser. Upload the Wasm object before deploying the Worker. No Cloudflare bucket, domain, or public deployment has been created by this repository.
+
+Cloudflare's current free allowances include 100,000 Worker invocations per day, unlimited static asset requests, and R2 Standard's 10 GB-month storage and 10 million reads per month. Usage beyond free allowances may incur charges. See [Workers pricing](https://developers.cloudflare.com/workers/platform/pricing/), [R2 pricing](https://developers.cloudflare.com/r2/pricing/), and [static asset limits](https://developers.cloudflare.com/workers/platform/limits/).
+
+Release commands, after approval and confirming the Cloudflare zone, are documented in [compatibility](docs/compatibility.md). See [architecture](docs/architecture.md) and [roadmap](docs/roadmap.md) for the remaining work.

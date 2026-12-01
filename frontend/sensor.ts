@@ -1,3 +1,5 @@
+import { callCore } from './core'
+
 export type Sample = { t: number; x: number; y: number; z: number }
 export type Recording = { version: 'v1'; source: 'linear' | 'includingGravity'; samples: Sample[] }
 export type Calibration = { version: 'v1'; source: Recording['source']; baseline: { x: number; y: number; z: number }; on: number; off: number }
@@ -5,15 +7,6 @@ export type VibrationEvent = { start_t: number; end_t: number; peak: number }
 type DetectorState = { version: 'v1'; last_t?: number; start_t?: number; peak?: number; below_since?: number }
 
 const MAX_SAMPLES = 6000
-
-export async function postJson(path: string, body: unknown) {
-  const response = await fetch(path, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-  })
-  const result = await response.json()
-  if (!response.ok) throw new Error(result.error ?? `HTTP ${response.status}`)
-  return result
-}
 
 export function downloadText(text: string, filename: string, type: string) {
   const url = URL.createObjectURL(new Blob([text], { type }))
@@ -161,7 +154,7 @@ export class SensorSession {
 
   async sendBatch() {
     if (!this.recording?.samples.length) throw new Error('No samples to send')
-    return postJson('/api/batches', {
+    return callCore('batch', {
       version: 'v1', source: this.recording.source, samples: this.recording.samples.slice(-500),
     }) as Promise<{ accepted: number }>
   }
@@ -169,7 +162,7 @@ export class SensorSession {
   async calibrate() {
     if (this.running) throw new Error('Stop the quiet recording before calibration')
     if (!this.recording || this.recording.samples.length < 30) throw new Error('Record at least 30 quiet samples first')
-    this.calibration = await postJson('/api/calibrations', {
+    this.calibration = await callCore('calibrate', {
       version: 'v1', source: this.recording.source, samples: this.recording.samples.slice(-500),
     }) as Calibration
     return this.calibration
@@ -183,7 +176,7 @@ export class SensorSession {
     const events: VibrationEvent[] = []
     for (let offset = 0; offset < this.recording.samples.length; offset += 500) {
       const samples = this.recording.samples.slice(offset, offset + 500)
-      const result = await postJson('/api/detect', {
+      const result = await callCore('detect', {
         batch: { version: 'v1', source: this.recording.source, samples }, calibration: this.calibration, state,
         final: offset + samples.length === this.recording.samples.length,
       }) as { events: VibrationEvent[]; state: DetectorState }
