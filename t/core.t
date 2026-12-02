@@ -66,6 +66,13 @@ is $brainfuck<status>, 'complete', 'balanced Brainf**k is complete';
 like $brainfuck<source>, /'@tape[$pointer]'/, 'Brainf**k compiles to Raku';
 is generate({ mode => 'brainfuck', target => 'raku', strong_at => 4,
     events => pulses('111') })<status>, 'invalid', 'unmatched loop is invalid';
+is generate({ mode => 'brainfuck', target => 'raku', strong_at => 4,
+    events => pulses('110') })<status>, 'incomplete', 'unclosed loop remains incomplete';
+my $nested = generate({ mode => 'brainfuck', target => 'raku', strong_at => 4,
+    events => pulses('110110111111') });
+is $nested<status>, 'complete', 'Grammar accepts nested empty loops';
+like $nested<source>, /'while @tape[$pointer] != 0 {' \n '  while @tape[$pointer] != 0 {'/,
+    'nested loops retain indentation';
 
 my $token = generate({ mode => 'token', target => 'perl5', strong_at => 4,
     events => pulses('000001010') });
@@ -73,6 +80,9 @@ is $token<status>, 'complete', 'token sequence completes a statement';
 like $token<source>, /'say "Hello, world!";'/, 'token mode generates Perl 5';
 is generate({ mode => 'token', target => 'raku', strong_at => 4,
     events => pulses('000') })<status>, 'incomplete', 'unfinished token statement is marked';
+is generate({ mode => 'token', target => 'raku', strong_at => 4,
+    events => pulses('0000') })<message>, '0 pending bit(s)',
+    'partial token group keeps its pending bit';
 
 my $dot = { start_t => 0, end_t => 100, peak => 2 };
 is generate({ mode => 'morse', target => 'raku', strong_at => 4,

@@ -28,6 +28,10 @@ sub median(@values) {
     @sorted.elems %% 2 ?? (@sorted[$middle - 1] + @sorted[$middle]) / 2 !! @sorted[$middle]
 }
 
+sub magnitude($sample, $baseline) {
+    sqrt(<x y z>.map(-> $axis { ($sample{$axis} - $baseline{$axis}) ** 2 }).sum)
+}
+
 sub calibrate($batch) is export {
     my $error = validate-batch($batch);
     return { error => $error } if $error;
@@ -35,9 +39,7 @@ sub calibrate($batch) is export {
     return { error => 'Calibration needs at least 30 quiet samples' } if @samples.elems < 30;
     my %baseline;
     for <x y z> -> $axis { %baseline{$axis} = median(@samples.map(*{$axis})) }
-    my @residuals = @samples.map(-> $s {
-        sqrt(($s<x> - %baseline<x>) ** 2 + ($s<y> - %baseline<y>) ** 2 + ($s<z> - %baseline<z>) ** 2)
-    }).sort(* <=> *);
+    my @residuals = @samples.map(-> $sample { magnitude($sample, %baseline) }).sort(* <=> *);
     my $p95 = @residuals[(0.95 * (@residuals.elems - 1)).Int];
     my $on = (3 * $p95) max 1.5;
     { version => 'v1', source => $batch<source>, baseline => %baseline.Hash,
@@ -57,10 +59,7 @@ sub motion-peak($recording, $calibration) {
             && number($sample<t>, 1e15)
             && <x y z>.map(-> $axis { number($sample{$axis}, 1000, :signed) }).all
             && (!$last.defined || $sample<t> > $last);
-        my $magnitude = sqrt(<x y z>.map(-> $axis {
-            ($sample{$axis} - $calibration<baseline>{$axis}) ** 2
-        }).sum);
-        $peak = $magnitude if $magnitude > $peak;
+        $peak max= magnitude($sample, $calibration<baseline>);
         $last = $sample<t>;
     }
     $peak
@@ -107,13 +106,7 @@ sub signal-level($input) is export {
         && <x y z>.map(-> $axis { number($calibration<baseline>{$axis}, 1000, :signed) }).all
         && number($calibration<on>, 1000) && $calibration<on> > 0
         && number($strong-at, 1000) && $strong-at > 0;
-    my $peak = 0;
-    for $batch<samples>.list -> $sample {
-        my $magnitude = sqrt(<x y z>.map(-> $axis {
-            ($sample{$axis} - $calibration<baseline>{$axis}) ** 2
-        }).sum);
-        $peak = $magnitude if $magnitude > $peak;
-    }
+    my $peak = $batch<samples>.map(-> $sample { magnitude($sample, $calibration<baseline>) }).max;
     { level => $peak < $calibration<on> ?? 'quiet'
         !! $peak >= $strong-at ?? 'strong' !! 'weak', peak => $peak }
 }
@@ -145,16 +138,14 @@ sub detect($batch, $calibration, $state, $final) is export {
     my %next = $previous.Hash;
     my @events;
     for $batch<samples>.list -> $sample {
-        my $base = $calibration<baseline>;
-        my $magnitude = sqrt(($sample<x> - $base<x>) ** 2
-            + ($sample<y> - $base<y>) ** 2 + ($sample<z> - $base<z>) ** 2);
+        my $magnitude = magnitude($sample, $calibration<baseline>);
         if %next<start_t>:!exists {
             if $magnitude >= $calibration<on> {
                 %next<start_t> = $sample<t>;
                 %next<peak> = $magnitude;
             }
         } else {
-            %next<peak> = $magnitude if $magnitude > %next<peak>;
+            %next<peak> max= $magnitude;
             if $magnitude < $calibration<off> {
                 %next<below_since> //= $sample<t>;
                 if $sample<t> - %next<below_since> >= 50 {

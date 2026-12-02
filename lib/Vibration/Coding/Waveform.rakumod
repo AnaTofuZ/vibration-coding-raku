@@ -33,7 +33,7 @@ sub waveform-generate($input) is export {
             }).sum);
             my $level = (($change / 1.5) + 0.5).Int min 9;
             my $index = (($sample<t> - $first) / 100).Int;
-            @levels[$index] = $level if $level > @levels[$index];
+            @levels[$index] max= $level;
         }
         $previous = $sample;
     }
@@ -48,11 +48,10 @@ sub waveform-generate($input) is export {
     my $period = 0;
     for 2..8 -> $length {
         next unless @levels.elems >= 3 * $length && @levels.elems %% $length;
-        my $matches = True;
-        for ^@levels.elems -> $i {
-            if @levels[$i] != @levels[$i % $length] { $matches = False; last }
+        if @levels.rotor($length).map(*.join(',')).unique.elems == 1 {
+            $period = $length;
+            last;
         }
-        if $matches { $period = $length; last }
     }
 
     my @lines = $target eq 'perl5' ?? ('use v5.10;', 'use strict;', 'use warnings;') !! ();

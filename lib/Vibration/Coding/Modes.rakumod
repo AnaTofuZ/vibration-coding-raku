@@ -21,50 +21,67 @@ my %morse = (
     '..--..--' => '{', '..--..-.' => '}',
 );
 
+grammar BrainfuckGrammar {
+    token TOP { ^ <command>* $ }
+    token command { <[><+.,-]> | '[' <command>* ']' }
+}
+
+my %bf-lines = (
+    perl5 => {
+        '>' => '$pointer++; die "Pointer out of bounds" if $pointer >= 30_000;',
+        '<' => '$pointer--; die "Pointer out of bounds" if $pointer < 0;',
+        '+' => '$tape[$pointer] = ($tape[$pointer] + 1) & 255;',
+        '-' => '$tape[$pointer] = ($tape[$pointer] - 1) & 255;',
+        '.' => 'print chr($tape[$pointer]);',
+        ',' => 'do { my $byte = getc(STDIN); $tape[$pointer] = defined $byte ? ord($byte) : 0; };',
+        '[' => 'while ($tape[$pointer] != 0) {',
+    },
+    raku => {
+        '>' => '$pointer++; die "Pointer out of bounds" if $pointer >= 30_000;',
+        '<' => '$pointer--; die "Pointer out of bounds" if $pointer < 0;',
+        '+' => '@tape[$pointer] = (@tape[$pointer] + 1) +& 255;',
+        '-' => '@tape[$pointer] = (@tape[$pointer] - 1) +& 255;',
+        '.' => '$*OUT.write(Buf.new(@tape[$pointer]));',
+        ',' => 'my $input = $*IN.read(1); @tape[$pointer] = $input.elems ?? $input[0] !! 0;',
+        '[' => 'while @tape[$pointer] != 0 {',
+    },
+);
+
 sub candidates() is export { @characters.Array }
 
 sub compile-brainfuck(Str $program, Str $target) {
+    my $parsed = BrainfuckGrammar.parse($program);
+    unless $parsed {
+        my $depth = 0;
+        for $program.comb -> $command {
+            $depth++ if $command eq '[';
+            $depth-- if $command eq ']';
+            return { error => 'Unmatched closing loop' } if $depth < 0;
+        }
+        return { error => $depth ?? 'Unclosed loop' !! 'Invalid Brainf**k command' };
+    }
     my @lines = $target eq 'perl5'
         ?? ('use strict;', 'use warnings;', 'use bytes;', 'binmode STDIN;', 'binmode STDOUT;',
             'my @tape = (0) x 30_000;', 'my $pointer = 0;')
         !! ('my @tape = 0 xx 30_000;', 'my $pointer = 0;');
-    my $depth = 0;
-    for $program.comb -> $command {
-        if $command eq ']' {
-            return { error => 'Unmatched closing loop' } unless $depth;
-            $depth--;
-            @lines.push('  ' x $depth ~ '}');
-            next;
+    sub emit($nodes, $depth) {
+        for $nodes.list -> $node {
+            if $node.Str.starts-with('[') {
+                @lines.push('  ' x $depth ~ %bf-lines{$target}{'['});
+                emit($node<command>, $depth + 1);
+                @lines.push('  ' x $depth ~ '}');
+            } else {
+                @lines.push('  ' x $depth ~ %bf-lines{$target}{$node.Str});
+            }
         }
-        my $line = $target eq 'perl5'
-            ?? ($command eq '>' ?? '$pointer++; die "Pointer out of bounds" if $pointer >= 30_000;'
-                !! $command eq '<' ?? '$pointer--; die "Pointer out of bounds" if $pointer < 0;'
-                !! $command eq '+' ?? '$tape[$pointer] = ($tape[$pointer] + 1) & 255;'
-                !! $command eq '-' ?? '$tape[$pointer] = ($tape[$pointer] - 1) & 255;'
-                !! $command eq '.' ?? 'print chr($tape[$pointer]);'
-                !! $command eq ',' ?? 'do { my $byte = getc(STDIN); $tape[$pointer] = defined $byte ? ord($byte) : 0; };'
-                !! $command eq '[' ?? 'while ($tape[$pointer] != 0) {' !! '')
-            !! ($command eq '>' ?? '$pointer++; die "Pointer out of bounds" if $pointer >= 30_000;'
-                !! $command eq '<' ?? '$pointer--; die "Pointer out of bounds" if $pointer < 0;'
-                !! $command eq '+' ?? '@tape[$pointer] = (@tape[$pointer] + 1) +& 255;'
-                !! $command eq '-' ?? '@tape[$pointer] = (@tape[$pointer] - 1) +& 255;'
-                !! $command eq '.' ?? '$*OUT.write(Buf.new(@tape[$pointer]));'
-                !! $command eq ',' ?? 'my $input = $*IN.read(1); @tape[$pointer] = $input.elems ?? $input[0] !! 0;'
-                !! $command eq '[' ?? 'while @tape[$pointer] != 0 {' !! '');
-        return { error => 'Invalid Brainf**k command' } unless $line;
-        @lines.push(('  ' x $depth) ~ $line);
-        $depth++ if $command eq '[';
     }
-    return { error => 'Unclosed loop' } if $depth;
+    emit($parsed<command>, 0);
     { source => @lines.join("\n") ~ "\n" }
 }
 
 sub brainfuck(@pulses, Str $target) {
     my $bits = @pulses.map({ $_<strong> ?? '1' !! '0' }).join;
-    my $program = '';
-    for ^($bits.chars div 3) -> $i {
-        $program ~= @bf-commands[(:2($bits.substr($i * 3, 3)))];
-    }
+    my $program = $bits.comb.rotor(3).map(-> @group { @bf-commands[:2(@group.join)] }).join;
     my $pending = $bits.substr($program.chars * 3);
     my $compiled = compile-brainfuck($program, $target);
     my $error = $compiled<error> // '';
@@ -90,8 +107,8 @@ sub token(@pulses, Str $target) {
         my_value => { 1 => 'my_end', 7 => 'my_end' },
         my_end => { 2 => 'start' },
     );
-    for ^($bits.chars div 3) -> $i {
-        my $index = :2($bits.substr($i * 3, 3));
+    for $bits.comb.rotor(3) -> @group {
+        my $index = :2(@group.join);
         @tokens.push(@token-names[$index]);
         my $next = %transitions{$state}{$index};
         unless $next.defined { $error = "Unexpected token {@token-names[$index]}"; last }
