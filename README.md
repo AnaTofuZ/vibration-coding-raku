@@ -2,7 +2,7 @@
 
 **Stop vibe coding. Start vibration coding.**
 
-A browser application that turns phone motion into Perl 5 or Raku source. It offers Brainf**k, Token, Morse, and hold-to-select modes, with animated gesture guides. Completed source can run locally in a browser worker. Waveform-to-code generation remains a research task.
+A browser application that turns phone motion into Perl 5 or Raku source. It offers Brainf**k, Token, Morse, hold-to-select, and Waveform modes, with animated gesture guides. Completed source can run locally in a browser worker. Waveform mode turns changes in a continuous recording into an array and compresses repeating patterns into a loop; see [the mapping](docs/waveform.md).
 
 All signal processing and code generation run in Raku through [mutsu](https://github.com/tokuhirom/mutsu) WebAssembly on the user's device. No application server receives sensor recordings or generated source.
 
@@ -25,13 +25,15 @@ npx wrangler dev
 
 Open <http://localhost:8787/> for English or <http://localhost:8787/ja> for Japanese. Wrangler uses local R2 storage by default; the upload above does not contact Cloudflare. On a PC, use **Demo pulses** or load a JSON recording from `t/fixtures/` and press **Replay**.
 
-For a phone, the site must be served over HTTPS for DeviceMotion. After release, open the public URL on the phone, tap **Start sensor**, record at least 30 quiet samples, stop and calibrate, then record motion. The live sensor path has not yet been checked in this Raku version. Browser permission, sample rate, and vibration feedback differ by device.
+For a phone, the site must be served over HTTPS for DeviceMotion. Open the [public URL](https://raku.vibration-coding.anatofuz.net/) on the phone. For Brainf**k, Token, and Morse modes, follow the on-screen calibration guide: keep the phone still for at least 30 samples, record one weak shake, and record one clearly stronger shake. The app derives the detection and strong-pulse thresholds in Raku and saves only those calibration values in the device's `localStorage`. **Reset calibration** deletes the saved values and returns to the guide. Record the actual pulse pattern after setup, allowing a short pause between shakes. Waveform mode uses a continuous motion recording directly and does not need calibration. This guided flow still needs live phone validation. Browser permission, sample rate, and vibration feedback differ by device.
 
 ## Recording format
 
 Recordings are JSON objects with `version: "v1"`, `source: "linear"` or `"includingGravity"`, and a `samples` array of `{t,x,y,z}`. `t` is Unix time in milliseconds from `Date.now()`; acceleration is in m/s². `linear` excludes gravity. The browser retains the latest 6,000 samples and draws the latest 300 on Canvas. Use **Copy JSON**, **Download JSON**, and **Load recording** to move recordings between devices. Raku validates batches of up to 500 samples in the browser worker.
 
 The real excerpts in `t/fixtures/` were captured on a Pixel 9a with Chrome; the exact phone motion is unknown. `synthetic-motion.json` is synthetic and only supports repeatable tests.
+
+In Token Mode, three weak shakes (`WWW`) select `say` but leave the statement incomplete. Add `WWS` for the string and `WSW` for the semicolon to complete `say "Hello, world!";`.
 
 ## Tests
 

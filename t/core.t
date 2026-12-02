@@ -3,6 +3,7 @@ use Test;
 use JSON::Fast;
 use Vibration::Coding::Signal;
 use Vibration::Coding::Modes;
+use Vibration::Coding::Waveform;
 
 my $recording = from-json(slurp 't/fixtures/synthetic-motion.json');
 is validate-batch($recording), '', 'synthetic recording is valid';
@@ -19,6 +20,26 @@ my $quiet = { version => 'v1', source => 'linear',
 my $calibration = calibrate($quiet);
 is $calibration<on>, 1.5, 'quiet calibration has minimum on threshold';
 is $calibration<off>, 0.75, 'off threshold provides hysteresis';
+my $weak-recording = { version => 'v1', source => 'linear', samples => [
+    { t => 0, x => 0, y => 0, z => 0 }, { t => 20, x => 0, y => 0, z => 0 },
+    { t => 40, x => 3, y => 0, z => 0 }, { t => 60, x => 0, y => 0, z => 0 },
+    { t => 80, x => 0, y => 0, z => 0 },
+] };
+my $strong-recording = { version => 'v1', source => 'linear', samples => [
+    { t => 0, x => 0, y => 0, z => 0 }, { t => 20, x => 0, y => 0, z => 0 },
+    { t => 40, x => 8, y => 0, z => 0 }, { t => 60, x => 0, y => 0, z => 0 },
+    { t => 80, x => 0, y => 0, z => 0 },
+] };
+my $guided = calibrate-strength({ calibration => $calibration,
+    weak => $weak-recording, strong => $strong-recording });
+is $guided<weak_peak>, 3, 'guided calibration measures weak motion';
+is $guided<strong_at>, 5.5, 'guided calibration sets the strong threshold between examples';
+ok $guided<calibration><on> < 3, 'guided detector threshold admits weak motion';
+is detect($weak-recording, $guided<calibration>, Nil, True)<events>.elems,
+    1, 'guided threshold detects the weak example';
+is calibrate-strength({ calibration => $calibration,
+    weak => $weak-recording, strong => $weak-recording })<error>,
+    'Strong motion must be clearly stronger than weak motion', 'indistinct examples are rejected';
 my $detected = detect($recording, $calibration, Nil, True);
 is $detected<events>.elems, 1, 'synthetic motion becomes one event';
 is $detected<events>[0]<start_t>, 200, 'event starts at first threshold crossing';
@@ -55,5 +76,31 @@ is haptic-generate({ target => 'raku', indices => [0, 85] })<source>, '',
     'haptic delete removes the previous character';
 is haptic-generate({ target => 'raku', indices => [999] })<error>,
     'Invalid character selection', 'haptic index is validated';
+
+my $real = from-json(slurp 't/fixtures/real-motion-excerpt.json');
+my $real-wave = waveform-generate({ target => 'perl5', recording => $real });
+is $real-wave<status>, 'complete', 'real Pixel 9a recording generates a waveform';
+is $real-wave<sample_count>, $real<samples>.elems, 'real sample count is preserved';
+like $real-wave<source>, /'my @wave = ('/, 'waveform becomes an array, not pulse tokens';
+is waveform-generate({ target => 'perl5', recording => $real })<source>,
+    $real-wave<source>, 'real waveform generation is reproducible';
+
+my $periodic = { version => 'v1', source => 'linear', samples => [
+    { t => 0, x => 0, y => 0, z => 0 }, { t => 50, x => 1.5, y => 0, z => 0 },
+    { t => 150, x => 6, y => 0, z => 0 }, { t => 250, x => 7.5, y => 0, z => 0 },
+    { t => 350, x => 12, y => 0, z => 0 }, { t => 450, x => 13.5, y => 0, z => 0 },
+    { t => 550, x => 18, y => 0, z => 0 },
+] };
+my $loop = waveform-generate({ target => 'raku', recording => $periodic });
+is $loop<notation>, '1 3 1 3 1 3 (repeat 2 bins x 3)', 'repeated levels are recognized';
+like $loop<source>, /'for 1..3 { @wave.append(1, 3); }'/, 'repeated waveform produces Raku loop';
+like waveform-generate({ target => 'perl5', recording => $periodic })<source>,
+    /'for (1 .. 3) { push @wave, (1, 3); }'/, 'repeated waveform produces Perl loop';
+is waveform-generate({ target => 'raku', recording => $quiet })<status>,
+    'incomplete', 'quiet recording does not produce complete source';
+my %overlap = $periodic.Hash;
+%overlap<samples> = [$periodic<samples>[1], $periodic<samples>[0]];
+is waveform-generate({ target => 'raku', recording => %overlap })<error>,
+    'Invalid sample', 'out-of-order waveform samples are rejected';
 
 done-testing;

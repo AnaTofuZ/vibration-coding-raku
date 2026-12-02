@@ -4,6 +4,7 @@ import init, { Repl } from '@tokuhirom/mutsu'
 import wasmUrl from './mutsu-url'
 import signalSource from '../lib/Vibration/Coding/Signal.rakumod?raw'
 import modesSource from '../lib/Vibration/Coding/Modes.rakumod?raw'
+import waveformSource from '../lib/Vibration/Coding/Waveform.rakumod?raw'
 import bridgeSource from './core-bridge.raku?raw'
 import type { Operation } from './core'
 
@@ -34,7 +35,7 @@ function core(): Promise<Repl> {
   return ready ??= (async () => {
     await init({ module_or_path: wasmUrl })
     const repl = new Repl()
-    const source = [signalSource, modesSource].map(part =>
+    const source = [signalSource, modesSource, waveformSource].map(part =>
       part.replace(/^unit module[^\n]*\n/, '').replaceAll(' is export', '')).join('\n') + '\n' + bridgeSource
     const result = JSON.parse(repl.evalBlock(source)) as { output: string; incomplete: boolean }
     if (result.incomplete || result.output) throw new Error(`Raku core failed to load: ${result.output}`)
@@ -49,9 +50,11 @@ self.onmessage = async (event: MessageEvent<Request>) => {
     const call = operation === 'candidates' ? 'candidates()'
       : operation === 'batch' ? `vc-accept(${literal(body)})`
       : operation === 'calibrate' ? `calibrate(${literal(body)})`
+      : operation === 'calibrate-strength' ? `calibrate-strength(${literal(body)})`
       : operation === 'detect' ? `detect(${literal((body as Record<string, unknown>)?.batch)}, ${literal((body as Record<string, unknown>)?.calibration)}, ${literal((body as Record<string, unknown>)?.state ?? null)}, ${literal((body as Record<string, unknown>)?.final ?? false)})`
       : operation === 'generate' ? `generate(${literal(body)})`
       : operation === 'haptic-generate' ? `haptic-generate(${literal(body)})`
+      : operation === 'waveform-generate' ? `waveform-generate(${literal(body)})`
       : null
     if (!call) throw new Error('Unknown operation')
     const response = JSON.parse(repl.evalBlock(`say vc-json(${call})`)) as { output: string; incomplete: boolean }

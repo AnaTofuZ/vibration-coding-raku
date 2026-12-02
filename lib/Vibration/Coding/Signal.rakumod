@@ -40,7 +40,57 @@ sub calibrate($batch) is export {
     }).sort(* <=> *);
     my $p95 = @residuals[(0.95 * (@residuals.elems - 1)).Int];
     my $on = (3 * $p95) max 1.5;
-    { version => 'v1', source => $batch<source>, baseline => %baseline.Hash, on => $on, off => $on / 2 }
+    { version => 'v1', source => $batch<source>, baseline => %baseline.Hash,
+      noise => $p95, on => $on, off => $on / 2 }
+}
+
+sub motion-peak($recording, $calibration) {
+    return Nil unless $recording ~~ Hash
+        && ($recording<version> // '') eq 'v1'
+        && ($recording<source> // '') eq $calibration<source>
+        && $recording<samples> ~~ Array
+        && 5 <= $recording<samples>.elems <= 6000;
+    my $peak = 0;
+    my $last;
+    for $recording<samples>.list -> $sample {
+        return Nil unless $sample ~~ Hash
+            && number($sample<t>, 1e15)
+            && <x y z>.map(-> $axis { number($sample{$axis}, 1000, :signed) }).all
+            && (!$last.defined || $sample<t> > $last);
+        my $magnitude = sqrt(<x y z>.map(-> $axis {
+            ($sample{$axis} - $calibration<baseline>{$axis}) ** 2
+        }).sum);
+        $peak = $magnitude if $magnitude > $peak;
+        $last = $sample<t>;
+    }
+    $peak
+}
+
+sub calibrate-strength($input) is export {
+    return { error => 'Invalid calibration input' } unless $input ~~ Hash;
+    my $calibration = $input<calibration>;
+    return { error => 'Invalid quiet calibration' } unless $calibration ~~ Hash
+        && ($calibration<version> // '') eq 'v1'
+        && ($calibration<source> // '') eq 'linear' | 'includingGravity'
+        && $calibration<baseline> ~~ Hash
+        && <x y z>.map(-> $axis { number($calibration<baseline>{$axis}, 1000, :signed) }).all
+        && number($calibration<noise>, 1000);
+    my $weak = motion-peak($input<weak>, $calibration);
+    my $strong = motion-peak($input<strong>, $calibration);
+    return { error => 'Invalid weak or strong recording' } unless $weak.defined && $strong.defined;
+    if $weak <= (0.3 max $calibration<noise> * 4) {
+        return { error => 'Weak motion is too close to background noise' };
+    }
+    if $strong < $weak * 1.5 || $strong - $weak < 0.5 {
+        return { error => 'Strong motion must be clearly stronger than weak motion' };
+    }
+    my $on = 0.2 max $calibration<noise> * 3 max $weak * 0.35;
+    return { error => 'Weak motion is too close to background noise' } if $on >= $weak * 0.8;
+    my %updated = $calibration.Hash;
+    %updated<on> = $on;
+    %updated<off> = $on / 2;
+    { calibration => %updated.Hash, strong_at => ($weak + $strong) / 2,
+      weak_peak => $weak, strong_peak => $strong }
 }
 
 sub detect($batch, $calibration, $state, $final) is export {

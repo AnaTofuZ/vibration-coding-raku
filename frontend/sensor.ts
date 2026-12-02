@@ -2,11 +2,12 @@ import { callCore } from './core'
 
 export type Sample = { t: number; x: number; y: number; z: number }
 export type Recording = { version: 'v1'; source: 'linear' | 'includingGravity'; samples: Sample[] }
-export type Calibration = { version: 'v1'; source: Recording['source']; baseline: { x: number; y: number; z: number }; on: number; off: number }
+export type Calibration = { version: 'v1'; source: Recording['source']; baseline: { x: number; y: number; z: number }; noise: number; on: number; off: number }
 export type VibrationEvent = { start_t: number; end_t: number; peak: number }
 type DetectorState = { version: 'v1'; last_t?: number; start_t?: number; peak?: number; below_since?: number }
 
 const MAX_SAMPLES = 6000
+const CALIBRATION_KEY = 'vibration-coding-calibration-v1'
 
 export function downloadText(text: string, filename: string, type: string) {
   const url = URL.createObjectURL(new Blob([text], { type }))
@@ -152,6 +153,55 @@ export class SensorSession {
     return JSON.stringify(this.recording)
   }
 
+  recordingData(): Recording {
+    if (this.running) throw new Error('Stop recording before generation')
+    if (!this.recording?.samples.length) throw new Error('Record or load vibration data first')
+    return this.recording
+  }
+
+  async calibrateStrength(weak: Recording) {
+    if (this.running) throw new Error('Stop recording before calibration')
+    if (!this.calibration || !this.recording) throw new Error('Record quiet and strong motion first')
+    const result = await callCore('calibrate-strength', {
+      calibration: this.calibration, weak, strong: this.recording,
+    }) as { calibration: Calibration; weak_peak: number; strong_peak: number; strong_at: number }
+    this.calibration = result.calibration
+    return result
+  }
+
+  restoreCalibration(): number | null {
+    try {
+      const stored = localStorage.getItem(CALIBRATION_KEY)
+      if (!stored) return null
+      const value = JSON.parse(stored) as { calibration?: Calibration; strong_at?: number }
+      const calibration = value?.calibration
+      if (!calibration || calibration.version !== 'v1' ||
+          !['linear', 'includingGravity'].includes(calibration.source) ||
+          !calibration.baseline ||
+          ![calibration.baseline.x, calibration.baseline.y, calibration.baseline.z].every(v => finiteAxis(v) && Math.abs(v) <= 1000) ||
+          !finiteAxis(calibration.noise) || calibration.noise < 0 || calibration.noise > 1000 ||
+          !finiteAxis(calibration.on) || calibration.on <= 0 || calibration.on > 1000 ||
+          !finiteAxis(calibration.off) || calibration.off <= 0 || calibration.off >= calibration.on ||
+          !finiteAxis(value.strong_at) || value.strong_at <= calibration.on || value.strong_at > 1000) return null
+      this.calibration = calibration
+      return value.strong_at
+    } catch { return null }
+  }
+
+  saveCalibration(strongAt: number): boolean {
+    if (!this.calibration) return false
+    try {
+      localStorage.setItem(CALIBRATION_KEY, JSON.stringify({ calibration: this.calibration, strong_at: strongAt }))
+      return true
+    } catch { return false }
+  }
+
+  resetCalibration(): boolean {
+    this.calibration = null
+    try { localStorage.removeItem(CALIBRATION_KEY); return true }
+    catch { return false }
+  }
+
   async sendBatch() {
     if (!this.recording?.samples.length) throw new Error('No samples to send')
     return callCore('batch', {
@@ -171,7 +221,7 @@ export class SensorSession {
   async detect(): Promise<VibrationEvent[]> {
     if (this.running) throw new Error('Stop recording before detection')
     if (!this.recording?.samples.length) throw new Error('Record or load vibration data first')
-    if (!this.calibration || this.calibration.source !== this.recording.source) throw new Error('Calibrate a quiet recording with the same acceleration source first')
+    if (!this.calibration || this.calibration.source !== this.recording.source) throw new Error('Run the calibration guide with the same acceleration source first')
     let state: DetectorState = { version: 'v1' }
     const events: VibrationEvent[] = []
     for (let offset = 0; offset < this.recording.samples.length; offset += 500) {
