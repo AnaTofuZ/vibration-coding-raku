@@ -550,7 +550,7 @@ export function SensorPanel(props: { initialLanguage?: 'en' | 'ja' }) {
   return (
     <section className="panel">
       <header>
-        <h1>Vibration Coding</h1>
+        <h1 aria-label="Vibration Coding">Vib<s className="title-cut">e</s><span className="title-ration">ration</span> Coding</h1>
         <p className="tagline">Stop vibe coding. Start vibration coding.</p>
         <p>{t('Move your phone. Generate Perl 5 or Raku source.', 'スマートフォンを動かして Perl 5 または Raku のコードを作ります。')}</p>
         <nav aria-label="Language"><a href="/">English</a> · <a href="/ja">日本語</a></nav>

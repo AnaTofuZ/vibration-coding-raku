@@ -3,6 +3,8 @@ body { margin: 0; }
 main { max-width: 900px; margin: auto; padding: 1rem; }
 .panel { display: grid; gap: 1rem; }
 h1 { margin: .3rem 0 0; font-size: clamp(2rem, 7vw, 3.5rem); }
+.title-cut { color: #a8b6bd; text-decoration-color: #ff6b6b; text-decoration-thickness: .12em; }
+.title-ration { color: #ff6b6b; }
 h2 { margin: 0 0 .6rem; font-size: 1.3rem; }
 h3 { margin: .8rem 0 .4rem; font-size: 1rem; }
 p { margin: .5rem 0; }
