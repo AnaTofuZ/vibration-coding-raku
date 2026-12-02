@@ -37,6 +37,12 @@ is $guided<strong_at>, 5.5, 'guided calibration sets the strong threshold betwee
 ok $guided<calibration><on> < 3, 'guided detector threshold admits weak motion';
 is detect($weak-recording, $guided<calibration>, Nil, True)<events>.elems,
     1, 'guided threshold detects the weak example';
+is signal-level({ batch => $weak-recording, calibration => $guided<calibration>,
+    strong_at => $guided<strong_at> })<level>, 'weak', 'live feedback marks the weak example';
+is signal-level({ batch => $strong-recording, calibration => $guided<calibration>,
+    strong_at => $guided<strong_at> })<level>, 'strong', 'live feedback marks the strong example';
+is signal-level({ batch => $quiet, calibration => $guided<calibration>,
+    strong_at => $guided<strong_at> })<level>, 'quiet', 'live feedback marks stillness';
 is calibrate-strength({ calibration => $calibration,
     weak => $weak-recording, strong => $weak-recording })<error>,
     'Strong motion must be clearly stronger than weak motion', 'indistinct examples are rejected';

@@ -40,6 +40,8 @@ export function SensorPanel(props: { initialLanguage?: 'en' | 'ja' }) {
   const [target, setTarget] = createSignal<Target>('perl5')
   const [modeGuide, setModeGuide] = createSignal(props.initialLanguage === 'ja' ? '3回の振動で1命令を入力します（W = 弱、S = 強）。\nWWW >    WWS <    WSW +    WSS -\nSWW .    SWS ,    SSW [    SSS ]\n例: WSW SWW で +. を入力します。' : 'Three pulses per instruction (W = weak, S = strong):\nWWW >    WWS <    WSW +    WSS -\nSWW .    SWS ,    SSW [    SSS ]\nExample: WSW SWW gives +.')
   const [sensorStatus, setSensorStatus] = createSignal(props.initialLanguage === 'ja' ? 'センサー停止中' : 'Sensor stopped')
+  const [liveLevel, setLiveLevel] = createSignal<'off' | 'quiet' | 'weak' | 'strong'>('off')
+  const [livePeak, setLivePeak] = createSignal(0)
   const [count, setCount] = createSignal(props.initialLanguage === 'ja' ? '0 サンプル' : '0 samples')
   const [apiStatus, setApiStatus] = createSignal('')
   const [eventText, setEventText] = createSignal('')
@@ -209,6 +211,7 @@ export function SensorPanel(props: { initialLanguage?: 'en' | 'ja' }) {
     session = new SensorSession(canvas, {
       status: value => setSensorStatus(japanese ? value.replace('Stopped', '停止しました').replace('Waiting for sensor samples…', 'センサーのデータを待っています…').replace('No usable sensor samples', '利用できるセンサーデータがありません').replace('Recording loaded; press Replay', '記録を読み込みました。「再生」を押してください').replace('Replaying recording', '記録を再生中').replace('Replay finished', '再生が終わりました').replace(/^Recording (.*) acceleration \(m\/s²\)$/, '$1 の加速度を記録中 (m/s²)') : value),
       count: value => setCount(japanese ? value.replace('samples', 'サンプル') : value),
+      feedback: (level, peak) => { setLiveLevel(level); setLivePeak(peak) },
     })
     const savedThreshold = session.restoreCalibration()
     if (savedThreshold !== null) {
@@ -319,7 +322,7 @@ export function SensorPanel(props: { initialLanguage?: 'en' | 'ja' }) {
       clearManual()
       clearGenerated()
       setEventText('')
-      await session?.start()
+      await session?.start(guideStep() === 'ready' && mode() !== 'waveform' ? strongAt() : undefined)
     } catch (error) { setSensorStatus(t(`Sensor failed: ${String(error)}`, `センサーを開始できません: ${String(error)}`)) }
   }
 
@@ -496,6 +499,14 @@ export function SensorPanel(props: { initialLanguage?: 'en' | 'ja' }) {
           <button type="button" onClick={replay}>{copy().replay}</button>
         </div>
         <p role="status">{sensorStatus()}</p>
+        <p className={`live-strength live-strength-${liveLevel()}`} hidden={mode() === 'waveform' || guideStep() !== 'ready'} aria-live="off">
+          <span className="strength-dot" aria-hidden="true" />
+          {liveLevel() === 'quiet' ? t('Still', '静止中')
+            : liveLevel() === 'weak' ? t('Weak shake', '弱い振動')
+            : liveLevel() === 'strong' ? t('Strong shake', '強い振動')
+            : t('Start recording to see shake strength', '記録を始めると振動の強さを表示します')}
+          {liveLevel() !== 'off' && ` · ${livePeak().toFixed(1)} m/s²`}
+        </p>
         <canvas ref={(element: HTMLElement) => { canvas = element as HTMLCanvasElement }} width="720" height="240" aria-label={copy().waveform} role="img" />
         <p>{count()}</p>
         <h3 hidden={mode() === 'waveform'}>{copy().demo}</h3>

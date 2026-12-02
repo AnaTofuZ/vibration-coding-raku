@@ -93,6 +93,31 @@ sub calibrate-strength($input) is export {
       weak_peak => $weak, strong_peak => $strong }
 }
 
+sub signal-level($input) is export {
+    return { error => 'Invalid feedback input' } unless $input ~~ Hash;
+    my $batch = $input<batch>;
+    my $error = validate-batch($batch);
+    return { error => $error } if $error;
+    my $calibration = $input<calibration>;
+    my $strong-at = $input<strong_at>;
+    return { error => 'Invalid feedback calibration' } unless $calibration ~~ Hash
+        && ($calibration<version> // '') eq 'v1'
+        && ($calibration<source> // '') eq $batch<source>
+        && $calibration<baseline> ~~ Hash
+        && <x y z>.map(-> $axis { number($calibration<baseline>{$axis}, 1000, :signed) }).all
+        && number($calibration<on>, 1000) && $calibration<on> > 0
+        && number($strong-at, 1000) && $strong-at > 0;
+    my $peak = 0;
+    for $batch<samples>.list -> $sample {
+        my $magnitude = sqrt(<x y z>.map(-> $axis {
+            ($sample{$axis} - $calibration<baseline>{$axis}) ** 2
+        }).sum);
+        $peak = $magnitude if $magnitude > $peak;
+    }
+    { level => $peak < $calibration<on> ?? 'quiet'
+        !! $peak >= $strong-at ?? 'strong' !! 'weak', peak => $peak }
+}
+
 sub detect($batch, $calibration, $state, $final) is export {
     my $error = validate-batch($batch);
     return { error => $error } if $error;

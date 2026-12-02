@@ -1,6 +1,6 @@
 let worker: Worker | undefined
 let nextId = 0
-export type Operation = 'candidates' | 'batch' | 'calibrate' | 'calibrate-strength' | 'detect' | 'generate' | 'haptic-generate' | 'waveform-generate'
+export type Operation = 'candidates' | 'batch' | 'calibrate' | 'calibrate-strength' | 'signal-level' | 'detect' | 'generate' | 'haptic-generate' | 'waveform-generate'
 const pending = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void; timer: number }>()
 
 function failAll(error: Error) {

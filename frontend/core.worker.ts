@@ -51,6 +51,7 @@ self.onmessage = async (event: MessageEvent<Request>) => {
       : operation === 'batch' ? `vc-accept(${literal(body)})`
       : operation === 'calibrate' ? `calibrate(${literal(body)})`
       : operation === 'calibrate-strength' ? `calibrate-strength(${literal(body)})`
+      : operation === 'signal-level' ? `signal-level(${literal(body)})`
       : operation === 'detect' ? `detect(${literal((body as Record<string, unknown>)?.batch)}, ${literal((body as Record<string, unknown>)?.calibration)}, ${literal((body as Record<string, unknown>)?.state ?? null)}, ${literal((body as Record<string, unknown>)?.final ?? false)})`
       : operation === 'generate' ? `generate(${literal(body)})`
       : operation === 'haptic-generate' ? `haptic-generate(${literal(body)})`

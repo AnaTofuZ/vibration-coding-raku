@@ -44,8 +44,17 @@ export class SensorSession {
   private playback = false
   private frame = 0
   private pending: ((event: DeviceMotionEvent) => void) | null = null
+  private feedbackThreshold: number | null = null
+  private feedbackSamples: Sample[] = []
+  private feedbackBusy = false
+  private feedbackLastAt = -Infinity
+  private feedbackEpoch = 0
 
-  constructor(private canvas: HTMLCanvasElement, private report: { status: (value: string) => void; count: (value: string) => void }) {
+  constructor(private canvas: HTMLCanvasElement, private report: {
+    status: (value: string) => void
+    count: (value: string) => void
+    feedback: (level: 'off' | 'quiet' | 'weak' | 'strong', peak: number) => void
+  }) {
     const context = canvas.getContext('2d')
     if (!context) throw new Error('Canvas is unavailable')
     this.context = context
@@ -68,20 +77,50 @@ export class SensorSession {
     if (!axes || !finiteAxis(axes.x) || !finiteAxis(axes.y) || !finiteAxis(axes.z)) return
     const t = Date.now()
     if (this.recording.samples.length && t <= this.recording.samples[this.recording.samples.length - 1].t) return
-    this.addSample({ t, x: axes.x, y: axes.y, z: axes.z })
+    const sample = { t, x: axes.x, y: axes.y, z: axes.z }
+    this.addSample(sample)
+    if (!this.calibration || this.calibration.source !== this.recording.source || this.feedbackThreshold === null) return
+    this.feedbackSamples.push(sample)
+    if (this.feedbackSamples.length > 32) this.feedbackSamples.shift()
+    const now = performance.now()
+    if (this.feedbackBusy || now - this.feedbackLastAt < 100) return
+    this.feedbackBusy = true
+    this.feedbackLastAt = now
+    const epoch = this.feedbackEpoch
+    const batch = { version: 'v1', source: this.recording.source, samples: this.feedbackSamples.splice(0) }
+    void callCore('signal-level', {
+      batch, calibration: this.calibration, strong_at: this.feedbackThreshold,
+    }).then(value => {
+      if (epoch !== this.feedbackEpoch) return
+      const result = value as { level: 'quiet' | 'weak' | 'strong'; peak: number }
+      this.report.feedback(result.level, result.peak)
+    }).catch(() => {
+      if (epoch === this.feedbackEpoch) this.report.feedback('off', 0)
+    }).finally(() => {
+      if (epoch === this.feedbackEpoch) this.feedbackBusy = false
+    })
   }
 
   stop() {
     window.removeEventListener('devicemotion', this.onMotion)
     if (this.pending) window.removeEventListener('devicemotion', this.pending)
     this.pending = null
+    this.feedbackEpoch++
+    this.feedbackThreshold = null
+    this.feedbackSamples.length = 0
+    this.feedbackBusy = false
+    this.feedbackLastAt = -Infinity
+    this.report.feedback('off', 0)
     this.running = false
     this.playback = false
     this.report.status('Stopped')
   }
 
-  async start() {
+  async start(feedbackThreshold?: number) {
     this.stop()
+    if (feedbackThreshold !== undefined && Number.isFinite(feedbackThreshold) && feedbackThreshold > 0) {
+      this.feedbackThreshold = feedbackThreshold
+    }
     if (!window.isSecureContext) throw new Error('HTTPS or localhost is required')
     if (!('DeviceMotionEvent' in window)) throw new Error('DeviceMotion unavailable; load a recording')
     const motionEvent = DeviceMotionEvent as typeof DeviceMotionEvent & { requestPermission?: () => Promise<string> }
