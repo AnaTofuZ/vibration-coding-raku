@@ -6,5 +6,5 @@
 - Keep `lib/Vibration/Coding` independent of browser and hosting code. Pass detector state between batches in the browser; reject overlapping timestamps.
 - Do not execute generated source on Cloudflare Workers. The browser workers run generated code with a time limit; they are experimental runtime isolation, not a security boundary.
 - Keep recording fixtures labeled as synthetic or real. Never claim hardware validation from a synthetic fixture.
-- Run `mutsu -Ilib t/core.t`, `npm run test:wasm`, `npm run check`, and `npm run build` for changes that affect the corresponding layers. Use `wrangler deploy --dry-run` to check deployment packaging.
-- Do not publish, deploy, create a remote repository, or modify upstream projects without the user's approval.
+- Run `mutsu -Ilib t/core.t`, `npm run lint`, `npm run test:wasm`, `npm run check`, and `npm run build` for changes that affect the corresponding layers. Use `npm run deploy:check` to check deployment packaging.
+- The user authorized creation of `AnaTofuZ/vibration-coding-raku` and the automatic deployment of `main` to `raku.vibration-coding.anatofuz.net`. Do not create additional services or modify upstream projects without approval.

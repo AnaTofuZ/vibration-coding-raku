@@ -13,8 +13,10 @@ Requirements: Node.js and npm. Native `mutsu` is needed only for `t/core.t`.
 ```sh
 cd vibration-coding-raku
 npm ci
+npm run lint
 npm run check
 npm run test:wasm
+npm run test:deploy
 npm run build
 WASM_FILE=$(find dist/assets -name 'mutsu_bg-*.wasm' -print -quit)
 npx wrangler r2 object put "vibration-coding-raku-wasm/assets/$(basename "$WASM_FILE")" --file "$WASM_FILE" --content-type application/wasm --local
@@ -35,10 +37,12 @@ The real excerpts in `t/fixtures/` were captured on a Pixel 9a with Chrome; the 
 
 ```sh
 mutsu -Ilib t/core.t
+npm run lint
 npm run test:wasm
+npm run test:deploy
 npm run check
 npm run build
-npx wrangler deploy --dry-run
+npm run deploy:check
 ```
 
 ## Release plan
@@ -47,4 +51,4 @@ The intended hostname is `raku.vibration-coding.anatofuz.net`. The site uses Clo
 
 Cloudflare's current free allowances include 100,000 Worker invocations per day, unlimited static asset requests, and R2 Standard's 10 GB-month storage and 10 million reads per month. Usage beyond free allowances may incur charges. See [Workers pricing](https://developers.cloudflare.com/workers/platform/pricing/), [R2 pricing](https://developers.cloudflare.com/r2/pricing/), and [static asset limits](https://developers.cloudflare.com/workers/platform/limits/).
 
-Release commands, after approval and confirming the Cloudflare zone, are documented in [compatibility](docs/compatibility.md). See [architecture](docs/architecture.md) and [roadmap](docs/roadmap.md) for the remaining work.
+The source repository is [AnaTofuZ/vibration-coding-raku](https://github.com/AnaTofuZ/vibration-coding-raku), with `main` as the release branch. GitHub Actions runs ESLint, TypeScript checks, the mutsu Wasm smoke test, deployment-order tests, the Vite build, and a Wrangler packaging dry run on pull requests and pushes. After all checks pass on `main`, it uploads the hashed Wasm asset to R2 and deploys the Worker. The workflow needs the repository secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`, plus a one-time R2 bucket. See [compatibility](docs/compatibility.md) for setup and [architecture](docs/architecture.md) for the data flow.

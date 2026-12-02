@@ -6,17 +6,11 @@ mutsu's browser Wasm package does not include `JSON::Fast`. The browser bridge s
 
 Cloudflare Workers static assets have a [25 MiB per-file limit](https://developers.cloudflare.com/workers/platform/limits/), so the Wasm is excluded by `public/.assetsignore` and served through an [R2 binding](https://developers.cloudflare.com/r2/api/workers/workers-api-usage/). Local `wrangler dev` has served `/`, `/ja`, JavaScript assets, and the Wasm file with `application/wasm`. `wrangler deploy --dry-run` passed. Production bucket, DNS, TLS, CDN behavior, and phone performance remain unverified. A [Worker Custom Domain](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/) should provision DNS and a certificate for the exact hostname when the `anatofuz.net` zone is active in Cloudflare.
 
-After approval to publish, release in this order:
+The [GitHub Actions workflow](../.github/workflows/ci.yml) runs checks before its deploy step on `main`. Pull requests run checks only. The deploy script requires exactly one hashed mutsu Wasm file, uploads it to R2, and then deploys the Worker. If the upload fails, the Worker is not updated. To prepare the first release:
 
-```sh
-npm ci
-npm run check
-npm run test:wasm
-npm run build
-npx wrangler r2 bucket create vibration-coding-raku-wasm
-WASM_FILE=$(find dist/assets -name 'mutsu_bg-*.wasm' -print -quit)
-npx wrangler r2 object put "vibration-coding-raku-wasm/assets/$(basename "$WASM_FILE")" --file "$WASM_FILE" --content-type application/wasm --remote
-npx wrangler deploy
-```
+1. Confirm that `anatofuz.net` is an active Cloudflare zone, then create the `vibration-coding-raku-wasm` R2 bucket in Standard storage (`npx wrangler r2 bucket create vibration-coding-raku-wasm` after login).
+2. Create a scoped Cloudflare API token for CI with Workers deployment, R2 object upload, and Workers Routes Write on the `anatofuz.net` zone. The first Worker creation may require Workers Admin; later deployments can use Workers Editor. See [Cloudflare's GitHub Actions guide](https://developers.cloudflare.com/workers/ci-cd/external-cicd/github-actions/) and [permissions](https://developers.cloudflare.com/workers/authorization/workers/).
+3. Add `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` as GitHub Actions repository secrets. Never commit or paste the token into an issue or chat.
+4. Push `main`, then check the workflow result and the public hostname. The workflow uploads the Wasm before deploying the Worker.
 
-Confirm the exact hostname, certificate, and production Wasm response before announcing release. Do not upload new code before the matching hashed Wasm object. R2 Standard's [free tier](https://developers.cloudflare.com/r2/pricing/) and the [Workers Free plan](https://developers.cloudflare.com/workers/platform/pricing/) are the cost target; monitor actual usage. The existing Perl 5 execution worker downloads ZeroPerl Wasm from jsDelivr and verifies its SHA-256 checksum; this is still an external asset dependency.
+Confirm the exact hostname, certificate, and production Wasm response before announcing release. R2 Standard's [free tier](https://developers.cloudflare.com/r2/pricing/) and the [Workers Free plan](https://developers.cloudflare.com/workers/platform/pricing/) are the cost target; monitor actual usage. The existing Perl 5 execution worker downloads ZeroPerl Wasm from jsDelivr and verifies its SHA-256 checksum; this is still an external asset dependency.
