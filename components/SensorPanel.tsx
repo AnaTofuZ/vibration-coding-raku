@@ -144,7 +144,9 @@ export function SensorPanel(props: { initialLanguage?: 'en' | 'ja' }) {
     setRunStatus('')
     setSource(result.source)
     setComplete(result.status === 'complete')
-    setNotation(result.notation)
+    setNotation(japanese && mode() === 'waveform'
+      ? result.notation.replace(/\(repeat (\d+) bins x (\d+)\)/, '($1区間の並びを$2回繰り返し)')
+      : result.notation)
     let message = japanese ? result.message.replace('Source syntax is not checked', '構文は確認していません').replace('No motion in recording', '記録に動きがありません').replace(/(\d+) pending bit\(s\)/, '$1個の振動が入力途中です') : result.message
     if (mode() === 'token' && result.status === 'incomplete' && result.notation === 'say') {
       message = t('say selected. Add WWS for the string, then WSW for the semicolon.', 'say を選びました。続けて WWS で文字列、WSW でセミコロンを入力してください。')
@@ -210,7 +212,9 @@ export function SensorPanel(props: { initialLanguage?: 'en' | 'ja' }) {
   onMount(() => {
     session = new SensorSession(canvas, {
       status: value => setSensorStatus(japanese ? value.replace('Stopped', '停止しました').replace('Waiting for sensor samples…', 'センサーのデータを待っています…').replace('No usable sensor samples', '利用できるセンサーデータがありません').replace('Recording loaded; press Replay', '記録を読み込みました。「再生」を押してください').replace('Replaying recording', '記録を再生中').replace('Replay finished', '再生が終わりました').replace(/^Recording (.*) acceleration \(m\/s²\)$/, '$1 の加速度を記録中 (m/s²)') : value),
-      count: value => setCount(japanese ? value.replace('samples', 'サンプル') : value),
+      count: value => setCount(japanese ? value.replace(/(\d+) samples loaded/, '$1サンプルを読み込みました')
+        .replace(/(\d+) samples \(latest (\d+) retained\)/, '$1サンプル（最新$2件を保持）')
+        .replace('samples', 'サンプル') : value),
       feedback: (level, peak) => { setLiveLevel(level); setLivePeak(peak) },
     })
     const savedThreshold = session.restoreCalibration()
