@@ -8,6 +8,7 @@
     "deploy": "node scripts/deploy.mjs",
     "deploy:check": "node scripts/deploy.mjs --dry-run",
     "lint": "eslint .",
+    "release:build": "npm run lint && npm run check && npm run test:wasm && npm run test:deploy && npm run build && npm run deploy:check",
     "test:deploy": "node --test t/deploy.test.mjs",
     "test:wasm": "node t/wasm-core.mjs"
   },
