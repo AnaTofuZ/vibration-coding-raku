@@ -87,21 +87,24 @@ my $real = from-json(slurp 't/fixtures/real-motion-excerpt.json');
 my $real-wave = waveform-generate({ target => 'perl5', recording => $real });
 is $real-wave<status>, 'complete', 'real Pixel 9a recording generates a waveform';
 is $real-wave<sample_count>, $real<samples>.elems, 'real sample count is preserved';
-like $real-wave<source>, /'my @wave = ('/, 'waveform becomes an array, not pulse tokens';
+like $real-wave<source>, /'say "'/, 'real waveform selects code snippets';
+unlike $real-wave<source>, /'my @wave'/, 'waveform does not emit a numeric array';
 is waveform-generate({ target => 'perl5', recording => $real })<source>,
     $real-wave<source>, 'real waveform generation is reproducible';
 
 my $periodic = { version => 'v1', source => 'linear', samples => [
     { t => 0, x => 0, y => 0, z => 0 }, { t => 50, x => 1.5, y => 0, z => 0 },
-    { t => 150, x => 6, y => 0, z => 0 }, { t => 250, x => 7.5, y => 0, z => 0 },
-    { t => 350, x => 12, y => 0, z => 0 }, { t => 450, x => 13.5, y => 0, z => 0 },
-    { t => 550, x => 18, y => 0, z => 0 },
+    { t => 150, x => 9, y => 0, z => 0 }, { t => 250, x => 10.5, y => 0, z => 0 },
+    { t => 350, x => 18, y => 0, z => 0 }, { t => 450, x => 19.5, y => 0, z => 0 },
+    { t => 550, x => 27, y => 0, z => 0 },
 ] };
 my $loop = waveform-generate({ target => 'raku', recording => $periodic });
-is $loop<notation>, '1 3 1 3 1 3 (repeat 2 bins x 3)', 'repeated levels are recognized';
-like $loop<source>, /'for 1..3 { @wave.append(1, 3); }'/, 'repeated waveform produces Raku loop';
+is $loop<notation>, '1 5 1 5 1 5 (repeat 2 bins x 3)', 'repeated levels are recognized';
+like $loop<source>, /'for 1..3 {'/, 'repeated waveform produces Raku loop';
+like $loop<source>, /'say "tap";'/, 'low level selects tap snippet';
+like $loop<source>, /'say "shake";'/, 'middle level selects shake snippet';
 like waveform-generate({ target => 'perl5', recording => $periodic })<source>,
-    /'for (1 .. 3) { push @wave, (1, 3); }'/, 'repeated waveform produces Perl loop';
+    /'for (1 .. 3) {'/, 'repeated waveform produces Perl loop';
 is waveform-generate({ target => 'raku', recording => $quiet })<status>,
     'incomplete', 'quiet recording does not produce complete source';
 my %overlap = $periodic.Hash;

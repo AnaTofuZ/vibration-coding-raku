@@ -17,14 +17,14 @@ const guides: Record<Mode, string> = {
   token: 'Three pulses per token:\nWWW say    WWS "Hello, world!"    WSW ;    WSS newline\nSWW my     SWS $x                   SSW =    SSS 42\nExample: WWW WWS WSW gives say "Hello, world!";',
   morse: 'Short pulse (<200 ms) = dot; long pulse = dash. Gap ≥500 ms ends a letter; ≥1200 ms adds a space.\nStandard letters, digits and punctuation; custom: ...-..- $  ..--.- _  ..--..-- {  ..--..-. }\n.-.- newline  -.-.- toggle letter case  ........ delete last character.',
   haptic: 'Hold the button while characters cycle. Release to choose the visible character. Space, newline and delete are in the cycle. This mode uses phone vibration as feedback, and works visually when vibration is unavailable.',
-  waveform: 'Record a continuous motion or load a JSON recording, then generate. Every 100 ms, the largest change in acceleration becomes a level from 0 to 9. The levels become a Perl array; a pattern repeated at least three times becomes a loop. No calibration or pulse threshold is needed.',
+  waveform: 'Record continuous motion or load a JSON recording. Every 100 ms, acceleration changes select a code snippet: still, tap, shake, or burst. A pattern repeated at least three times becomes a loop. No calibration is needed.',
 }
 const jaGuides: Record<Mode, string> = {
   brainfuck: '3回の振動で1命令を入力します（W = 弱、S = 強）。\nWWW >    WWS <    WSW +    WSS -\nSWW .    SWS ,    SSW [    SSS ]\n例: WSW SWW で +. を入力します。',
   token: '3回の振動で1トークンを入力します。\nWWW say    WWS "Hello, world!"    WSW ;    WSS 改行\nSWW my     SWS $x                   SSW =    SSS 42\n例: WWW WWS WSW で say "Hello, world!"; を入力します。',
   morse: '短い振動（200 ms未満）= 点、長い振動 = 線。500 ms以上の間隔で文字を区切り、1200 ms以上で空白を追加します。\n標準の英数字と記号に加え、独自の符号を使います: ...-..- $  ..--.- _  ..--..-- {  ..--..-. }\n.-.- 改行  -.-.- 大文字・小文字の切り替え  ........ 最後の文字を削除',
   haptic: 'ボタンを押している間は候補の文字が順に変わり、離すと表示中の文字を選べます。空白・改行・削除も候補に含まれます。対応する端末では押している間に振動します。',
-  waveform: '端末を続けて動かして記録するか、JSON記録を読み込んでください。100 msごとの加速度の変化から0～9の値を作り、配列にします。同じ並びが3回以上続けばループも使います。校正や振動のしきい値設定は不要です。',
+  waveform: '端末を続けて動かして記録するか、JSON記録を読み込んでください。100 msごとの加速度の変化に応じて、静止・軽い動き・振動・強い振動を表すコード片を選びます。同じ並びが3回以上続くとループにします。基準値の設定は不要です。',
 }
 
 export function SensorPanel(props: { initialLanguage?: 'en' | 'ja' }) {
@@ -45,6 +45,7 @@ export function SensorPanel(props: { initialLanguage?: 'en' | 'ja' }) {
   const [count, setCount] = createSignal(props.initialLanguage === 'ja' ? '0 サンプル' : '0 samples')
   const [apiStatus, setApiStatus] = createSignal('')
   const [eventText, setEventText] = createSignal('')
+  const [enteredCount, setEnteredCount] = createSignal(0)
   const [manualText, setManualText] = createSignal(props.initialLanguage === 'ja' ? '試用の振動: 0回' : '0 demo pulses')
   const [strongAt, setStrongAt] = createSignal(3)
   const [notation, setNotation] = createSignal('')
@@ -66,6 +67,8 @@ export function SensorPanel(props: { initialLanguage?: 'en' | 'ja' }) {
   let canvas: HTMLCanvasElement
   let session: SensorSession | undefined
   let weakRecording: Recording | undefined
+  const accumulatedEvents: VibrationEvent[] = []
+  let processedRecording: Recording | undefined
   const manualEvents: VibrationEvent[] = []
   let manualNextT = 0
   let hapticCandidates: string[] = []
@@ -158,6 +161,17 @@ export function SensorPanel(props: { initialLanguage?: 'en' | 'ja' }) {
     manualEvents.length = 0
     manualNextT = 0
     setManualText(t('0 demo pulses', '試用の振動: 0回'))
+  }
+
+  function clearInput() {
+    session?.stop()
+    clearManual()
+    accumulatedEvents.length = 0
+    try { processedRecording = session?.recordingData() }
+    catch { processedRecording = undefined }
+    setEnteredCount(0)
+    setEventText('')
+    clearGenerated()
   }
 
   function showCandidate() {
@@ -259,8 +273,7 @@ export function SensorPanel(props: { initialLanguage?: 'en' | 'ja' }) {
     try {
       const step = guideStep()
       if (step === 'idle') {
-        clearManual()
-        clearGenerated()
+        clearInput()
         weakRecording = undefined
         await session.start()
         setGuideStep('quiet')
@@ -290,6 +303,7 @@ export function SensorPanel(props: { initialLanguage?: 'en' | 'ja' }) {
         const result = await session.calibrateStrength(weakRecording)
         setStrongAt(Math.round(result.strong_at * 100) / 100)
         const saved = session.saveCalibration(result.strong_at)
+        processedRecording = session.recordingData()
         setGuideStep('ready')
         setGuideStatus(t(
           `Ready. Weak peak ${result.weak_peak.toFixed(2)}, strong peak ${result.strong_peak.toFixed(2)}, boundary ${result.strong_at.toFixed(2)} m/s².${saved ? ' Saved on this device.' : ' Could not save on this device.'}`,
@@ -315,17 +329,18 @@ export function SensorPanel(props: { initialLanguage?: 'en' | 'ja' }) {
     weakRecording = undefined
     setGuideStep('idle')
     setStrongAt(3)
-    clearGenerated()
+    clearInput()
     setGuideStatus(t(removed ? 'Calibration reset. Start the guide again.' : 'Calibration reset in memory, but local storage could not be cleared.',
       removed ? '基準値をリセットしました。最初から設定してください。' : '基準値をリセットしましたが、端末の保存値を消去できませんでした。'))
   }
 
   async function startSensor() {
     try {
+      session?.stop()
+      await appendRecording()
       if (guideStep() !== 'ready') setGuideStep('idle')
       clearManual()
       clearGenerated()
-      setEventText('')
       await session?.start(guideStep() === 'ready' && mode() !== 'waveform' ? strongAt() : undefined)
     } catch (error) { setSensorStatus(t(`Sensor failed: ${String(error)}`, `センサーを開始できません: ${String(error)}`)) }
   }
@@ -334,12 +349,14 @@ export function SensorPanel(props: { initialLanguage?: 'en' | 'ja' }) {
     const file = (event.target as HTMLInputElement).files?.[0]
     if (!file) return
     try {
+      session?.stop()
+      await appendRecording()
       if (guideStep() !== 'ready') setGuideStep('idle')
       await session?.load(file)
       clearManual()
       clearGenerated()
-      setEventText('')
     } catch (error) { setSensorStatus(t(`Load failed: ${String(error)}`, `読み込みに失敗しました: ${String(error)}`)) }
+    finally { (event.target as HTMLInputElement).value = '' }
   }
 
   function replay() {
@@ -349,6 +366,12 @@ export function SensorPanel(props: { initialLanguage?: 'en' | 'ja' }) {
   function addManual(strong: boolean) {
     if (manualEvents.length >= 1000) return
     session?.stop()
+    if (!manualEvents.length && accumulatedEvents.length) {
+      accumulatedEvents.length = 0
+      setEnteredCount(0)
+      try { processedRecording = session?.recordingData() }
+      catch { processedRecording = undefined }
+    }
     const end = manualNextT + (strong ? 300 : 100)
     manualEvents.push({ start_t: manualNextT, end_t: end, peak: strong ? 4 : 1 })
     manualNextT = end + 100
@@ -363,6 +386,27 @@ export function SensorPanel(props: { initialLanguage?: 'en' | 'ja' }) {
       ? events.map((event, i) => `#${i + 1} ${event.start_t}–${event.end_t} ms, peak ${event.peak.toFixed(2)} m/s²`).join('\n')
       : t('No vibration events detected', '振動を検出できませんでした'))
     return events
+  }
+
+  async function appendRecording() {
+    if (!session || guideStep() !== 'ready' || mode() === 'waveform' || mode() === 'haptic') return
+    let recording: Recording
+    try { recording = session.recordingData() }
+    catch { return }
+    if (recording === processedRecording) return
+    const fresh = await detectRecording()
+    if (accumulatedEvents.length + fresh.length > 1000) throw new Error(t('1000 vibration limit reached', '振動は1000件まで入力できます'))
+    const previousEnd = accumulatedEvents.at(-1)?.end_t
+    const shift = previousEnd === undefined || !fresh.length ? 0 : previousEnd + 600 - fresh[0].start_t
+    accumulatedEvents.push(...fresh.map(event => ({ ...event, start_t: event.start_t + shift, end_t: event.end_t + shift })))
+    processedRecording = recording
+    setEnteredCount(accumulatedEvents.length)
+  }
+
+  async function stopSensor() {
+    session?.stop()
+    try { await appendRecording() }
+    catch (error) { setApiStatus(t(`Detection failed: ${String(error)}`, `検出に失敗しました: ${String(error)}`)) }
   }
 
   async function detect() {
@@ -389,11 +433,12 @@ export function SensorPanel(props: { initialLanguage?: 'en' | 'ja' }) {
         setApiStatus(t(`Processed ${result.sample_count} samples`, `${result.sample_count}サンプルを処理しました`))
         return
       }
-      if (guideStep() !== 'ready' && !manualEvents.length) throw new Error(t('Complete the calibration guide first', '先に基準値の設定を完了してください'))
+      if (guideStep() !== 'ready' && !manualEvents.length && !accumulatedEvents.length) throw new Error(t('Complete the calibration guide first', '先に基準値の設定を完了してください'))
       const threshold = manualEvents.length ? 3 : strongAt()
       if (!Number.isFinite(threshold) || threshold <= 0 || threshold > 1000) throw new Error(t('Enter a strong pulse threshold from 0.1 to 1000', '強い振動のしきい値は0.1から1000の範囲で入力してください'))
       setApiStatus(t('Processing vibrations…', '振動を処理中…'))
-      const events = manualEvents.length ? manualEvents : await detectRecording()
+      if (!manualEvents.length) await appendRecording()
+      const events = manualEvents.length ? manualEvents : accumulatedEvents
       if (!events.length) throw new Error(t('No vibration events detected', '振動を検出できませんでした'))
       const result = await callCore('generate', { mode: mode(), target: target(), events, strong_at: threshold }) as Generated
       showGenerated(result)
@@ -433,7 +478,17 @@ export function SensorPanel(props: { initialLanguage?: 'en' | 'ja' }) {
         <nav aria-label="Language"><a href="/">English</a> · <a href="/ja">日本語</a></nav>
       </header>
       <section className="step">
-        <h2>{copy().chooseMode}</h2>
+        <h2>{t('1. Set up vibration sensing', '1. 振動の基準値を設定')}</h2>
+        <p>{t('For Token, Morse, and Brainf**k modes, record stillness, one weak shake, and one strong shake. The settings are saved on this device. Waveform and hold-to-select modes can skip this step.', 'トークン・モールス信号・Brainf**k モードでは、静止・弱い振動・強い振動を順に記録します。基準値はこの端末に保存されます。波形モードとバイブレーション耐久入力モードでは不要です。')}</p>
+        <p role="status">{guideStatus()}</p>
+        <p>{count()}</p>
+        <div className="controls">
+          <button type="button" hidden={guideStep() === 'ready'} onClick={advanceGuide}>{guideActionLabel()}</button>
+          <button type="button" hidden={guideStep() !== 'ready'} onClick={resetGuide}>{t('Reset calibration', '基準値をリセット')}</button>
+        </div>
+      </section>
+      <section className="step">
+        <h2>{t('2. Choose a mode', '2. 入力モードを選ぶ')}</h2>
         <label>{t('Output language', '生成する言語')} <select id="target" value={target()} onChange={(event: Event) => {
           setTarget((event.target as HTMLSelectElement).value as Target)
           clearGenerated()
@@ -448,7 +503,7 @@ export function SensorPanel(props: { initialLanguage?: 'en' | 'ja' }) {
           const nextMode = (event.target as HTMLSelectElement).value as Mode
           setMode(nextMode)
           setModeGuide(props.initialLanguage === 'ja' ? jaGuides[nextMode] : guides[nextMode])
-          clearGenerated()
+          clearInput()
           setApiStatus('')
         }}>
           <option value="brainfuck">{t('Brainf**k', jaModeNames.brainfuck)}</option>
@@ -471,7 +526,7 @@ export function SensorPanel(props: { initialLanguage?: 'en' | 'ja' }) {
             {mode() === 'token' && <><span className="weak">W</span><span className="weak">W</span><span className="weak">W</span><span className="motion-example-result">→ say</span></>}
             {mode() === 'morse' && <><span className="short">·</span><span className="long">−</span><span className="motion-example-result">→ a</span></>}
             {mode() === 'haptic' && <><span>a</span><span>b</span><span>c</span><span className="motion-example-result">→ {t('release', '離して確定')}</span></>}
-            {mode() === 'waveform' && <><span>1</span><span>5</span><span>1</span><span className="motion-example-result">→ [1, 5, 1]</span></>}
+            {mode() === 'waveform' && <><span>1</span><span>5</span><span>1</span><span className="motion-example-result">→ tap / shake</span></>}
           </div>
           <figcaption>{mode() === 'brainfuck'
             ? t('Shake gently, firmly, then gently: WSW selects +. Each group of three shakes selects one instruction.', '弱く→強く→弱く振ると +。3回の振動で1命令を選びます。')
@@ -480,29 +535,24 @@ export function SensorPanel(props: { initialLanguage?: 'en' | 'ja' }) {
               : mode() === 'morse'
                 ? t('Shake briefly, then longer; pause at least 500 ms to finish the letter a (·−).', '短く1回、長く1回振り、500 ms以上休むと a（·−）になります。')
                 : mode() === 'waveform'
-                  ? t('Keep moving the phone. Changes in the waveform become array values; repeated shapes become a loop.', '端末を続けて動かします。波形の変化は配列の値になり、繰り返しの形はループになります。')
+                  ? t('Keep moving the phone. Waveform strength selects code snippets; repeated shapes become a loop.', '端末を続けて動かします。波形の強さに応じてコード片を選び、同じ形が続くとループにします。')
                   : t('Hold the button while the letters change and the phone vibrates. Release when your letter appears.', 'ボタンを押したまま候補の文字を見て、入力したい文字が出たら離します。押している間は端末が振動します。')}</figcaption>
         </figure>
       </section>
       <section className="step" hidden={mode() === 'haptic'}>
-        <h2>{copy().inputVibrations}</h2>
-        <div hidden={mode() === 'waveform'}>
-          <h3>{t('Sensor calibration guide', 'センサーの基準値を設定')}</h3>
-          <p role="status">{guideStatus()}</p>
-          <button type="button" hidden={guideStep() === 'ready'} onClick={advanceGuide}>{guideActionLabel()}</button>
-          <button type="button" hidden={guideStep() !== 'ready'} onClick={resetGuide}>{t('Reset calibration', '基準値をリセット')}</button>
-        </div>
+        <h2>{t('3. Record input', '3. 入力を記録する')}</h2>
         <button type="button" onClick={() => setGuide(!guide())}>{copy().sensorGuide}</button>
         {guide() && <p>{mode() === 'waveform'
           ? t('Record motion for at least 200 ms, stop, then generate. You can also load and replay a saved JSON recording on a PC.', '200 ms以上動きを記録して停止し、コードを生成してください。PCでは保存したJSON記録を読み込んで再生できます。')
-          : t('Follow the calibration guide above. After it finishes, record your pulse pattern with a short pause between shakes. On a PC, use the demo buttons.', '上のガイドで基準値を設定してください。設定後は振動の間に少し間隔を空けて記録します。PCでは試用ボタンを使えます。')}</p>}
+          : t('After calibration, record a few shakes and stop. You can repeat this to build one program across recordings. On a PC, use the demo buttons.', '基準値を設定したら、振動を記録して停止します。記録を繰り返して一つのプログラムを作れます。PCでは試用ボタンを使えます。')}</p>}
         <div className="controls" hidden={mode() !== 'waveform' && guideStep() !== 'ready'}>
           <button type="button" onClick={startSensor}>{copy().startSensor}</button>
-          <button type="button" onClick={() => session?.stop()}>{copy().stop}</button>
+          <button type="button" onClick={stopSensor}>{copy().stop}</button>
           <label>{copy().load} <input id="recording" type="file" accept="application/json,.json" onChange={loadRecording} /></label>
           <button type="button" onClick={replay}>{copy().replay}</button>
         </div>
         <p role="status">{sensorStatus()}</p>
+        <p hidden={mode() === 'waveform'}>{t(`${enteredCount()} shakes retained across recordings`, `記録をまたいで${enteredCount()}件の振動を保持中`)}</p>
         <p className={`live-strength live-strength-${liveLevel()}`} hidden={mode() === 'waveform' || guideStep() !== 'ready'} aria-live="off">
           <span className="strength-dot" aria-hidden="true" />
           {liveLevel() === 'quiet' ? t('Still', '静止中')
@@ -519,12 +569,12 @@ export function SensorPanel(props: { initialLanguage?: 'en' | 'ja' }) {
           <button type="button" onClick={() => addManual(true)}>{copy().strong}</button>
           <button type="button" onClick={() => { manualNextT += 500 }}>{copy().letterGap}</button>
           <button type="button" onClick={() => { manualNextT += 1200 }}>{copy().spaceGap}</button>
-          <button type="button" onClick={() => { clearManual(); clearGenerated() }}>{copy().clearPulses}</button>
+          <button type="button" onClick={clearInput}>{t('Clear all input', '入力をすべて消去')}</button>
         </div>
         <p hidden={mode() === 'waveform'}>{manualText()}</p>
       </section>
       <section className="step" hidden={mode() !== 'haptic'}>
-        <h2>{copy().holdHeading}</h2>
+        <h2>{t('3. Hold to choose characters', '3. バイブレーション耐久入力モード')}</h2>
         <p>{copy().holdHelp}</p>
         <label>{copy().speed} <input id="cycle-ms" type="number" min="80" max="1000" step="20" value={cycleMs()} onInput={(event: Event) => setCycleMs(Number((event.target as HTMLInputElement).value))} /> ms</label>
         <p className="candidate" aria-live="off">{candidate()}</p>
@@ -541,7 +591,7 @@ export function SensorPanel(props: { initialLanguage?: 'en' | 'ja' }) {
         }}>{copy().clearCharacters}</button>
       </section>
       <section className="step">
-        <h2>{t('3. Generate code', '3. コードを作る')}</h2>
+        <h2>{t('4. Generate code', '4. コードを作る')}</h2>
         {mode() !== 'haptic' && mode() !== 'waveform' && <label>{copy().threshold} <input id="strong-threshold" type="number" min="0.1" step="0.1" value={strongAt()} onInput={(event: Event) => setStrongAt(Number((event.target as HTMLInputElement).value))} /> m/s²</label>}
         <div className="controls">
           <button type="button" onClick={generate}>{t('Generate source', 'コードを生成')}</button>

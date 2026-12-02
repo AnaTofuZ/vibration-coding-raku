@@ -56,18 +56,18 @@ sub waveform-generate($input) is export {
     }
 
     my @lines = $target eq 'perl5' ?? ('use v5.10;', 'use strict;', 'use warnings;') !! ();
+    my @phrases = @levels.map(-> $level {
+        $level == 0 ?? 'still' !! $level <= 3 ?? 'tap' !! $level <= 6 ?? 'shake' !! 'burst'
+    });
     if $period {
         my $repeats = @levels.elems div $period;
-        my $pattern = @levels[0..^$period].join(', ');
-        @lines.push('my @wave;');
-        @lines.push($target eq 'perl5'
-            ?? 'for (1 .. ' ~ $repeats ~ ') { push @wave, (' ~ $pattern ~ '); }'
-            !! 'for 1..' ~ $repeats ~ ' { @wave.append(' ~ $pattern ~ '); }');
+        @lines.push($target eq 'perl5' ?? 'for (1 .. ' ~ $repeats ~ ') {' !! 'for 1..' ~ $repeats ~ ' {');
+        @lines.append(@phrases[0..^$period].map({ '  say "' ~ $_ ~ '";' }));
+        @lines.push('}');
         $notation ~= ' (repeat ' ~ $period ~ ' bins x ' ~ $repeats ~ ')';
     } else {
-        @lines.push('my @wave = (' ~ @levels.join(', ') ~ ');');
+        @lines.append(@phrases.map({ 'say "' ~ $_ ~ '";' }));
     }
-    @lines.push($target eq 'perl5' ?? 'say join q{ }, @wave;' !! q{say @wave.join(' ');});
     { mode => 'waveform', target => $target, status => 'complete', notation => $notation,
       source => @lines.join("\n") ~ "\n", message => '',
       sample_count => @samples.elems, event_count => 0 }
